@@ -1,0 +1,43 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+
+      - name: Install FFmpeg and HEIF tools for media pipeline tests
+        run: sudo apt-get update && sudo apt-get install -y ffmpeg libheif-examples
+
+      - name: Install dependencies (server & web)
+        run: npm ci
+
+      - name: Install mobile dependencies
+        working-directory: mobile
+        run: npm ci
+
+      - name: Check open-source hygiene (no personal tailnet or secrets)
+        run: npm run lint:hygiene
+
+      - name: Typecheck server, web, and mobile
+        run: npm run typecheck
+
+      - name: Build server and web PWA
+        run: npm run build
+
+      - name: Run server unit & E2E tests (Pairing v2 vector, media pipeline, redundancy)
+        run: npm test
+
+      - name: Export Expo bundles (iOS and Android)
+        working-directory: mobile
+        run: npx expo install --check && npx expo export --platform all

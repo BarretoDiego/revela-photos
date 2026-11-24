@@ -1,0 +1,9 @@
+.git
+**/node_modules
+**/dist
+**/build
+**/.expo
+.env
+.env.*
+data
+mobile

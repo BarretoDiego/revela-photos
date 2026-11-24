@@ -1,0 +1,41 @@
+services:
+  fototeca:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: ghcr.io/barretodiego/fototeca:latest
+    container_name: fototeca-hub
+    restart: unless-stopped
+    ports:
+      # Bind strictly to loopback; expose to your tailnet via `tailscale serve --bg --https=8480 http://127.0.0.1:4880`
+      - "127.0.0.1:4880:4880"
+    environment:
+      FOTOTECA_HOST: "0.0.0.0"
+      FOTOTECA_PORT: "4880"
+      FOTOTECA_DATA_DIR: "/data"
+      FOTOTECA_SERVER_NAME: "${FOTOTECA_SERVER_NAME:-HomeLab}"
+      FOTOTECA_PUBLIC_URLS: "${FOTOTECA_PUBLIC_URLS:-}"
+      FOTOTECA_LAN_TLS_FP: "${FOTOTECA_LAN_TLS_FP:-}"
+      FOTOTECA_DEMO_MODE: "${FOTOTECA_DEMO_MODE:-0}"
+      FOTOTECA_GPHOTOS_ENABLED: "${FOTOTECA_GPHOTOS_ENABLED:-0}"
+      FOTOTECA_GPHOTOS_ADAPTER: "${FOTOTECA_GPHOTOS_ADAPTER:-dry_run}"
+      FOTOTECA_GPHOTOS_DRY_RUN: "${FOTOTECA_GPHOTOS_DRY_RUN:-1}"
+      FOTOTECA_GPHOTOS_RCLONE_REMOTE: "${FOTOTECA_GPHOTOS_RCLONE_REMOTE:-gphotos:album}"
+      FOTOTECA_GPHOTOS_RCLONE_PATH: "${FOTOTECA_GPHOTOS_RCLONE_PATH:-Fototeca}"
+      FOTOTECA_GPHOTOS_OAUTH_CLIENT_ID: "${FOTOTECA_GPHOTOS_OAUTH_CLIENT_ID:-}"
+      FOTOTECA_GPHOTOS_OAUTH_CLIENT_SECRET: "${FOTOTECA_GPHOTOS_OAUTH_CLIENT_SECRET:-}"
+      FOTOTECA_GPHOTOS_OAUTH_REFRESH_TOKEN: "${FOTOTECA_GPHOTOS_OAUTH_REFRESH_TOKEN:-}"
+      FOTOTECA_GPHOTOS_RATE_LIMIT_PER_MIN: "${FOTOTECA_GPHOTOS_RATE_LIMIT_PER_MIN:-20}"
+      FOTOTECA_GPHOTOS_POLL_MS: "${FOTOTECA_GPHOTOS_POLL_MS:-30000}"
+    volumes:
+      - fototeca_data:/data
+      # Optional: mount the rclone config directory so rclone can refresh OAuth tokens
+      # - ~/.config/rclone:/root/.config/rclone
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:4880/healthz').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+volumes:
+  fototeca_data:

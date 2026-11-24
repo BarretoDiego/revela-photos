@@ -1,0 +1,21 @@
+[Unit]
+Description=Fototeca Hub — Private Homelab Photo Library & Google Photos Redundancy
+After=network-online.target tailscaled.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=%h/fototeca
+EnvironmentFile=-%h/.config/fototeca/fototeca.env
+Environment=NODE_ENV=production
+Environment=FOTOTECA_HOST=127.0.0.1
+Environment=FOTOTECA_PORT=4880
+Environment=FOTOTECA_DATA_DIR=%h/.local/share/fototeca
+ExecStart=/usr/bin/env node %h/fototeca/server/dist/index.js
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=default.target

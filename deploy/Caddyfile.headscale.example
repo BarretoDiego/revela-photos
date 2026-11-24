@@ -1,0 +1,17 @@
+{
+	auto_https disable_redirects
+}
+
+https://{$FOTOTECA_DNS_NAME}:8480 {
+	bind {$FOTOTECA_MESH_IP}
+	tls {
+		issuer acme {
+			dir https://acme-v02.api.letsencrypt.org/directory
+			dns cloudflare {env.CF_API_TOKEN}
+			disable_http_challenge
+			disable_tlsalpn_challenge
+		}
+	}
+
+	reverse_proxy 127.0.0.1:4880
+}
