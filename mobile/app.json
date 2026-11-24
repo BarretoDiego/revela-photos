@@ -1,0 +1,53 @@
+{
+  "expo": {
+    "name": "Fototeca",
+    "slug": "fototeca",
+    "scheme": "fototeca",
+    "version": "0.1.0",
+    "orientation": "default",
+    "userInterfaceStyle": "automatic",
+    "ios": {
+      "bundleIdentifier": "dev.barreto.fototeca",
+      "supportsTablet": true,
+      "infoPlist": {
+        "NSCameraUsageDescription": "A câmera é usada exclusivamente para ler o QR Code do Pareamento v2 com o seu servidor Fototeca.",
+        "NSPhotoLibraryUsageDescription": "O Fototeca precisa acessar sua fototeca para realizar backup automático no seu Homelab e liberar espaço após confirmação SHA-256.",
+        "NSPhotoLibraryAddUsageDescription": "Permite salvar fotos originais baixadas sob demanda do seu Homelab."
+      }
+    },
+    "android": {
+      "package": "dev.barreto.fototeca",
+      "permissions": [
+        "CAMERA",
+        "READ_MEDIA_IMAGES",
+        "READ_MEDIA_VIDEO",
+        "ACCESS_MEDIA_LOCATION",
+        "INTERNET"
+      ]
+    },
+    "plugins": [
+      [
+        "expo-camera",
+        {
+          "cameraPermission": "Permite ler o QR Code do Pareamento v2 com o seu servidor Fototeca."
+        }
+      ],
+      [
+        "expo-media-library",
+        {
+          "photosPermission": "Permite sincronizar fotos e vídeos com o seu servidor Fototeca e liberar espaço local com segurança.",
+          "savePhotosPermission": "Permite salvar originais baixados do seu Homelab.",
+          "isAccessMediaLocationEnabled": true
+        }
+      ],
+      "expo-secure-store",
+      "expo-image",
+      "expo-video",
+      "expo-background-task"
+    ],
+    "platforms": [
+      "ios",
+      "android"
+    ]
+  }
+}
