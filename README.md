@@ -2,6 +2,14 @@
 
 Fototeca é uma biblioteca privada de fotos e vídeos para a Barreto Personal Suite. O servidor no Homelab guarda os originais. A PWA e o app iOS/Android navegam por miniaturas e derivados leves.
 
+## Fototeca em execução
+
+![Galeria Web do Fototeca com fotografias orbitais e um vídeo de teste organizados por mês.](docs/screenshots/web-galeria.png)
+
+*A PWA carrega miniaturas WebP da biblioteca local. Fotografias do acervo NASA Johnson Space Center.*
+
+Veja também as capturas do visualizador, dos álbuns, do compartilhamento, do mapa, da reprodução HLS e da fila em dry-run. [Capturas e reprodução](docs/screenshots/README.md) · [Manifesto para o Portal](docs/screenshots/manifest.json)
+
 ## Como funciona
 
 - **Originais e metadados.** Os bytes ficam em `data/library/YYYY/MM/<sha256>_<nome>`, com deduplicação física por SHA-256. O SQLite WAL guarda o catálogo, EXIF, câmera, data, GPS, álbuns e permissões.

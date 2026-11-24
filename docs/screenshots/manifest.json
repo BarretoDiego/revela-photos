@@ -1,0 +1,51 @@
+[
+  {
+    "file": "web-galeria.png",
+    "feature": "Galeria",
+    "platform": "Web",
+    "alt": "Galeria com vistas orbitais da Terra e um clipe de teste, organizados em duas linhas por mês.",
+    "caption": "A timeline carrega miniaturas WebP do servidor local e organiza o acervo por mês. Fotografias do acervo NASA Johnson Space Center."
+  },
+  {
+    "file": "web-detalhe-foto.png",
+    "feature": "Detalhe da foto",
+    "platform": "Web",
+    "alt": "Foto orbital das Bahamas aberta no visualizador, com botão Original e painel de informações, tamanho e SHA-256.",
+    "caption": "O visualizador carrega a prévia WebP e oferece o original sob demanda. Foto do acervo NASA Johnson Space Center. Data e posição de demonstração."
+  },
+  {
+    "file": "web-albuns.png",
+    "feature": "Álbuns",
+    "platform": "Web",
+    "alt": "Tela de álbuns com as coleções Auroras, Águas das Bahamas e Terra vista do espaço.",
+    "caption": "Os três álbuns do acervo local mostram capas, contagens e a ação de criar um link de sete dias. Fotografias do acervo NASA Johnson Space Center."
+  },
+  {
+    "file": "web-album-compartilhado.png",
+    "feature": "Compartilhamento temporário",
+    "platform": "Web",
+    "alt": "Página do álbum compartilhado Terra vista do espaço, com seis fotografias e data de expiração visível no cabeçalho.",
+    "caption": "A página do visitante abriu pelo link temporário criado na instância isolada. O link foi revogado após a captura. Fotografias do acervo NASA Johnson Space Center."
+  },
+  {
+    "file": "web-mapa-lugares.png",
+    "feature": "Mapa e lugares",
+    "platform": "Web",
+    "alt": "Mapa da Fototeca com marcadores nas Bahamas e no Himalaia e cartões com miniaturas e coordenadas.",
+    "caption": "O mapa agrupa as fotos por locais definidos no acervo de demonstração. As coordenadas são dados de teste. Fotografias do acervo NASA Johnson Space Center."
+  },
+  {
+    "file": "web-reproducao-hls.png",
+    "feature": "Vídeo HLS",
+    "platform": "Web",
+    "alt": "Visualizador em um ponto da reprodução de um clipe sintético colorido, com controles de vídeo e opção de abrir o original.",
+    "caption": "O player reproduziu a playlist HLS do clipe sintético a partir do servidor local. A opção de download do original permanece disponível."
+  },
+  {
+    "file": "web-redundancia-dry-run.png",
+    "feature": "Redundância em dry-run",
+    "platform": "Web",
+    "alt": "Painel de redundância com sete originais confirmados, zero envios ao Google Photos e registros dry_run_ok.",
+    "caption": "O worker local processou os sete itens em dry-run. A fila registrou a validação e manteve zero itens enviados ao Google Photos."
+  }
+]
