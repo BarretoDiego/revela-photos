@@ -133,10 +133,10 @@ export class PairingManager {
   }
 
   public submitClaim(input: {
-    secret: string;
-    device: string;
-    platform: string;
-    nonce: string;
+    secret: unknown;
+    device: unknown;
+    platform: unknown;
+    nonce: unknown;
     clientIp: string;
   }):
     | { ok: true; statusCode: 202; body: { requestId: string; code: string; expiresInSec: number } }
@@ -147,10 +147,14 @@ export class PairingManager {
       return { ok: false, statusCode: 429, error: "rate_limited" };
     }
 
-    const secret = input.secret?.trim().toLowerCase();
-    const nonce = input.nonce?.trim();
-    const device = input.device?.trim().slice(0, 80);
-    const platform = (input.platform?.trim() || "unknown").slice(0, 32);
+    if (typeof input.secret !== "string" || typeof input.nonce !== "string" ||
+        typeof input.device !== "string" || typeof input.platform !== "string") {
+      return { ok: false, statusCode: 400, error: "invalid_claim_payload" };
+    }
+    const secret = input.secret.trim().toLowerCase();
+    const nonce = input.nonce.trim();
+    const device = input.device.trim().slice(0, 80);
+    const platform = (input.platform.trim() || "unknown").slice(0, 32);
 
     if (!secret || !/^[0-9a-f]{32}$/.test(secret) || !nonce || !/^[0-9a-f]{16}$/i.test(nonce) || !device) {
       return { ok: false, statusCode: 400, error: "invalid_claim_payload" };
