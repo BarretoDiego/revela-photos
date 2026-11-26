@@ -1,6 +1,6 @@
 # Servidor Rust do Revela Photos
 
-Este recorte lê metadados, originais, thumbs, previews, vídeo e playlists
+Este recorte lista a biblioteca e lê metadados, originais, thumbs, previews, vídeo e playlists
 HLS a partir do SQLite e dos arquivos já criados pelo Hub Node. Ele
 preserva Range, tokens emitidos por dispositivo e a visibilidade de
 álbuns compartilhados.
@@ -14,5 +14,5 @@ FOTOTECA_DATA_DIR=/caminho/para/copia FOTOTECA_PORT=14880 cargo run --locked --r
 cargo test --locked
 ```
 
-O servidor padrão ainda é o Node. Listagem, ingestão, edição, pareamento
+O servidor padrão ainda é o Node. Ingestão, edição, pareamento
 e backup precisam de paridade antes da troca.

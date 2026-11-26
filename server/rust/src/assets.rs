@@ -1,9 +1,12 @@
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
-use rusqlite::{Connection, OpenFlags, OptionalExtension, Row};
+use rusqlite::{
+    Connection, OpenFlags, OptionalExtension, Row, params_from_iter, types::Value as SqlValue,
+};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -41,20 +44,11 @@ impl Database {
         token: Option<String>,
         allow_local: bool,
         include_metadata: bool,
-    ) -> Result<AssetAccess, ()> {
+    ) -> Result<AssetAccess<Box<MediaAsset>>, ()> {
         tokio::task::spawn_blocking(move || {
             let connection = self.connection.lock().map_err(|_| ())?;
-            let auth = if let Some(token) = token {
-                let hash = hex::encode(Sha256::digest(token.as_bytes()));
-                connection.query_row(
-                    "SELECT d.user_id, d.role FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ?1 AND d.revoked_at IS NULL",
-                    [hash], |row| Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?)),
-                ).optional().map_err(|_| ())?
-            } else if allow_local {
-                Some((String::new(), "owner".to_owned()))
-            } else {
-                None
-            };
+            let auth =
+                authentication(&connection, token.as_deref(), allow_local).map_err(|_| ())?;
             let Some((user, role)) = auth else {
                 return Ok(AssetAccess::Unauthorized);
             };
@@ -69,15 +63,161 @@ impl Database {
                    WHERE b.asset_id=a.id AND c.user_id=?3))",
                 (&id, &role, &user), |row| asset_row(row, include_metadata),
             ).optional().map_err(|_| ())?;
-            Ok(asset.map_or(AssetAccess::Missing, |asset| AssetAccess::Found(Box::new(asset))))
-        }).await.map_err(|_| ())?
+            Ok(asset.map_or(AssetAccess::Missing, |asset| {
+                AssetAccess::Found(Box::new(asset))
+            }))
+        })
+        .await
+        .map_err(|_| ())?
+    }
+
+    pub async fn list(
+        self: Arc<Self>,
+        token: Option<String>,
+        allow_local: bool,
+        filters: HashMap<String, String>,
+    ) -> Result<AssetAccess<Value>, ()> {
+        tokio::task::spawn_blocking(move || {
+            let connection = self.connection.lock().map_err(|_| ())?;
+            let Some((user, role)) =
+                authentication(&connection, token.as_deref(), allow_local).map_err(|_| ())?
+            else {
+                return Ok(AssetAccess::Unauthorized);
+            };
+            list_assets(&connection, user, role, filters)
+                .map(AssetAccess::Found)
+                .map_err(|_| ())
+        })
+        .await
+        .map_err(|_| ())?
     }
 }
 
-pub enum AssetAccess {
-    Found(Box<MediaAsset>),
+pub enum AssetAccess<T> {
+    Found(T),
     Missing,
     Unauthorized,
+}
+
+fn authentication(
+    connection: &Connection,
+    token: Option<&str>,
+    allow_local: bool,
+) -> rusqlite::Result<Option<(String, String)>> {
+    if let Some(token) = token {
+        let hash = hex::encode(Sha256::digest(token.as_bytes()));
+        return connection
+            .query_row(
+                "SELECT d.user_id, d.role FROM devices d JOIN users u ON u.id = d.user_id
+             WHERE d.token_hash = ?1 AND d.revoked_at IS NULL",
+                [hash],
+                |row| Ok((row.get(0)?, row.get(1)?)),
+            )
+            .optional();
+    }
+    Ok(allow_local.then(|| (String::new(), "owner".to_owned())))
+}
+
+fn list_assets(
+    connection: &Connection,
+    user: String,
+    role: String,
+    filters: HashMap<String, String>,
+) -> rusqlite::Result<Value> {
+    let parameter = |key: &str| filters.get(key).map_or("", String::as_str);
+    let limit = parameter("limit")
+        .parse::<i64>()
+        .ok()
+        .filter(|value| *value != 0)
+        .unwrap_or(120)
+        .clamp(1, 500);
+    let offset = parameter("offset")
+        .parse::<i64>()
+        .unwrap_or_default()
+        .max(0);
+
+    let mut clauses = vec!["a.trashed_at IS NULL"];
+    let mut args = Vec::<SqlValue>::new();
+    if role != "owner" {
+        clauses.push("(a.owner_id = ? OR EXISTS (SELECT 1 FROM album_assets aa
+            JOIN album_members am ON am.album_id=aa.album_id WHERE aa.asset_id=a.id AND am.user_id=?))");
+        args.push(user.clone().into());
+        args.push(user.into());
+    }
+    let year = parameter("year");
+    if year.len() == 4 && year.bytes().all(|byte| byte.is_ascii_digit()) {
+        clauses.push("substr(a.taken_at, 1, 4) = ?");
+        args.push(year.to_owned().into());
+    }
+    let month = parameter("month");
+    if month.len() == 7
+        && month.bytes().enumerate().all(|(i, byte)| {
+            if i == 4 {
+                byte == b'-'
+            } else {
+                byte.is_ascii_digit()
+            }
+        })
+    {
+        clauses.push("substr(a.taken_at, 1, 7) = ?");
+        args.push(month.to_owned().into());
+    }
+    for (key, sql, valid) in [
+        (
+            "mediaType",
+            "a.media_type = ?",
+            ["image", "video", "live_photo"],
+        ),
+        (
+            "syncState",
+            "a.sync_state = ?",
+            ["local_only", "synced_homelab", "backed_up_gphotos"],
+        ),
+    ] {
+        let value = parameter(key);
+        if valid.contains(&value) {
+            clauses.push(sql);
+            args.push(value.to_owned().into());
+        }
+    }
+    if matches!(parameter("favorite"), "1" | "true") {
+        clauses.push("a.favorite = 1");
+    }
+    if matches!(parameter("hasLocation"), "1" | "true") {
+        clauses.push("a.gps_lat IS NOT NULL AND a.gps_lon IS NOT NULL");
+    }
+    if !parameter("albumId").is_empty() {
+        clauses.push(
+            "EXISTS (SELECT 1 FROM album_assets aa WHERE aa.asset_id=a.id AND aa.album_id=?)",
+        );
+        args.push(parameter("albumId").to_owned().into());
+    }
+    let search = parameter("search").trim();
+    if !search.is_empty() {
+        clauses.push("(a.original_filename LIKE ? OR a.place_name LIKE ? OR a.camera_model LIKE ? OR a.camera_make LIKE ?)");
+        let like = format!("%{search}%");
+        args.extend(std::iter::repeat_n(SqlValue::from(like), 4));
+    }
+    let where_clause = clauses.join(" AND ");
+    let tx = connection.unchecked_transaction()?;
+    let total: i64 = tx.query_row(
+        &format!("SELECT COUNT(*) FROM assets a WHERE {where_clause}"),
+        params_from_iter(&args),
+        |row| row.get(0),
+    )?;
+    args.extend([limit.into(), offset.into()]);
+    let assets = {
+        let mut statement = tx.prepare(&format!(
+            "SELECT a.*, NULL AS playback_path FROM assets a WHERE {where_clause}
+             ORDER BY a.taken_at DESC, a.created_at DESC LIMIT ? OFFSET ?"
+        ))?;
+        let rows = statement.query_map(params_from_iter(&args), |row| {
+            Ok(asset_row(row, true)?.metadata)
+        })?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    tx.commit()?;
+    Ok(json!({"total":total,"limit":limit,"offset":offset,"assets":assets}))
 }
 
 fn asset_row(row: &Row<'_>, include_metadata: bool) -> rusqlite::Result<MediaAsset> {

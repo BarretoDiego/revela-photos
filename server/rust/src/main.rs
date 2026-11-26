@@ -2,6 +2,7 @@ mod assets;
 mod media;
 
 use std::{
+    collections::HashMap,
     env,
     net::SocketAddr,
     path::{Path, PathBuf},
@@ -37,6 +38,7 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route("/v1/assets", get(asset_list))
         .route("/v1/assets/{id}", get(asset_metadata))
         .route("/v1/assets/{id}/original", get(original))
         .route("/v1/assets/{id}/thumb", get(thumb))
@@ -49,6 +51,29 @@ fn router(app: Arc<App>) -> Router {
 async fn health(State(app): State<Arc<App>>) -> impl IntoResponse {
     let uptime = (app.started.elapsed().as_millis() + 500) / 1000;
     Json(json!({"ok":true,"app":"fototeca","version":"0.1.0","uptimeSec":uptime}))
+}
+
+async fn asset_list(
+    State(app): State<Arc<App>>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    RawQuery(query): RawQuery,
+    headers: HeaderMap,
+) -> Response {
+    let filters =
+        serde_urlencoded::from_str::<HashMap<String, String>>(query.as_deref().unwrap_or_default())
+            .unwrap_or_default();
+    match Arc::clone(&app.database)
+        .list(
+            request_token(&headers, None),
+            direct_loopback(peer, &headers),
+            filters,
+        )
+        .await
+    {
+        Ok(AssetAccess::Found(page)) => Json(page).into_response(),
+        Ok(AssetAccess::Unauthorized) => error(StatusCode::UNAUTHORIZED, "unauthorized"),
+        _ => error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error"),
+    }
 }
 
 async fn asset_metadata(
@@ -224,12 +249,7 @@ async fn resolve_asset(
     missing: &'static str,
     include_metadata: bool,
 ) -> Result<Box<MediaAsset>, Response> {
-    let bearer = headers
-        .get(header::AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.strip_prefix("Bearer "))
-        .map(|token| token.trim().to_owned());
-    let token = bearer.or(query).filter(|value| !value.is_empty());
+    let token = request_token(headers, query);
     let local = direct_loopback(peer, headers);
     match Arc::clone(&app.database)
         .asset(id, token, local, include_metadata)
@@ -240,6 +260,15 @@ async fn resolve_asset(
         Ok(AssetAccess::Unauthorized) => Err(error(StatusCode::UNAUTHORIZED, "unauthorized")),
         Err(()) => Err(error(StatusCode::INTERNAL_SERVER_ERROR, "internal_error")),
     }
+}
+
+fn request_token(headers: &HeaderMap, query: Option<String>) -> Option<String> {
+    let bearer = headers
+        .get(header::AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+        .map(|token| token.trim().to_owned());
+    bearer.or(query).filter(|value| !value.is_empty())
 }
 
 fn query_token(source: Option<&str>) -> Option<String> {
