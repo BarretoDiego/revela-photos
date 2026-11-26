@@ -22,7 +22,7 @@ HEIC usa `heif-convert` quando Sharp não tem o codec. RAW usa a prévia JPEG em
 
 ## Desenvolvimento local
 
-Requer Node `22.13+`, npm e FFmpeg. Instale `heif-enc` e `heif-convert` para executar o teste HEIC e gerar prévias. O servidor usa `exiftool` para extrair prévias RAW quando presentes.
+Requer Rust `1.96+` para o servidor, Node `22.13+` com npm para a PWA e os testes de contrato, e FFmpeg para os derivados de vídeo. Instale `heif-enc` e `heif-convert` para executar o teste HEIC e gerar prévias. O servidor usa `exiftool` para extrair prévias RAW quando presentes.
 
 ```bash
 npm ci
@@ -37,7 +37,7 @@ npm run dev:server
 npm run dev:web
 ```
 
-O servidor escuta em `127.0.0.1:4880`. A PWA de desenvolvimento usa a porta `5178`. Para testar o servidor de demonstração, use `FOTOTECA_DEMO_MODE=1 FOTOTECA_DATA_DIR=./data/demo npm run dev:server`. A PWA também aceita `/?demo=1`.
+O servidor Rust escuta em `127.0.0.1:4880`. A compilação de produção gera `server/rust/target/release/revela-photos`, que também é o executável usado pelo serviço systemd. A PWA de desenvolvimento usa a porta `5178`. Para testar o servidor de demonstração, use `FOTOTECA_DEMO_MODE=1 FOTOTECA_DATA_DIR=./data/demo npm run dev:server`. A PWA também aceita `/?demo=1`.
 
 Em `mobile/`, use `npx expo start` para desenvolver e `npx expo export --platform all` para gerar os bundles. O acesso aos recursos originais do iOS e a execução em segundo plano requerem uma build nativa. Em um aparelho pareado, rode **Sincronizar agora** uma vez para conceder acesso à mídia. O resultado de cada ciclo inclui os arquivos que não estavam disponíveis para leitura.
 
@@ -83,7 +83,7 @@ Valide o Caddyfile antes de recarregar o proxy. O exemplo escuta só no IP da ma
 Abra a PWA pelo loopback do Homelab. Se estiver em outra máquina, use um túnel SSH local para a porta `4880`. Em Docker, gere o primeiro token no terminal do próprio Homelab:
 
 ```bash
-docker compose exec -T fototeca node server/dist/owner-token.js
+docker compose exec -T fototeca revela-photos owner-token
 ```
 
 Cole o token em **Avançado** na PWA e guarde-o como uma credencial. O comando mostra o token uma vez e salva somente o SHA-256 no servidor. Na tela **Pareamento**, gere o QR. No celular, escaneie o QR. No navegador remoto, cole o convite exibido com o QR. Compare o código de seis dígitos antes de aprovar o perfil Dono ou Amigo.
