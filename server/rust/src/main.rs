@@ -1,9 +1,11 @@
 mod admin;
 mod albums;
 mod assets;
+mod collections;
 mod ingest;
 mod media;
 mod mutations;
+mod pairing;
 mod pipeline;
 mod schema;
 mod shares;
@@ -35,6 +37,9 @@ struct App {
     started: Instant,
     uploads: ingest::Uploads,
     public_urls: Vec<String>,
+    server_name: String,
+    lan_fp: Option<String>,
+    pairing: pairing::Pairing,
 }
 
 #[derive(Clone, Copy)]
@@ -48,6 +53,23 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route("/v1/timeline/buckets", get(collections::timeline))
+        .route("/v1/places", get(collections::places))
+        .route("/.well-known/suite-service.json", get(manifest))
+        .route("/v1/pair", get(pairing::identity))
+        .route("/v1/pair/claim", post(pairing::claim))
+        .route("/v1/pair/claim/{requestId}", get(pairing::poll))
+        .route("/v1/pair/claim/{requestId}/ack", post(pairing::ack))
+        .route("/v1/admin/pair/session", post(pairing::create_session))
+        .route("/v1/admin/pair/pending", get(pairing::pending))
+        .route(
+            "/v1/admin/pair/pending/{requestId}/approve",
+            post(pairing::approve),
+        )
+        .route(
+            "/v1/admin/pair/pending/{requestId}/deny",
+            post(pairing::deny),
+        )
         .route(
             "/v1/admin/users",
             get(admin::list_users).post(admin::create_user),
@@ -100,6 +122,14 @@ fn router(app: Arc<App>) -> Router {
         .route("/v1/assets/{id}/hls/{segment}", get(hls))
         .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
+}
+
+async fn manifest() -> impl IntoResponse {
+    Json(json!({
+        "suite":"barreto-suite","schemaVersion":1,"app":"fototeca","displayName":"Fototeca",
+        "version":"0.1.0","pairing":{"version":2,"scheme":"fototeca://pair","claimPath":"/v1/pair/claim"},
+        "capabilities":pairing::CAPABILITIES,"healthPath":"/healthz","license":"AGPL-3.0-or-later",
+    }))
 }
 
 async fn health(State(app): State<Arc<App>>) -> impl IntoResponse {
@@ -384,6 +414,16 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         database: Arc::new(database),
         started: Instant::now(),
         uploads: ingest::Uploads::new(),
+        server_name: env::var("FOTOTECA_SERVER_NAME")
+            .ok()
+            .map(|value| value.trim().to_owned())
+            .filter(|value| !value.is_empty())
+            .unwrap_or_else(|| "Fototeca HomeLab".to_owned()),
+        lan_fp: env::var("FOTOTECA_LAN_TLS_FP")
+            .ok()
+            .map(|value| value.trim().to_ascii_lowercase())
+            .filter(|value| !value.is_empty()),
+        pairing: pairing::Pairing::default(),
         public_urls: env::var("FOTOTECA_PUBLIC_URLS")
             .unwrap_or_default()
             .split(',')

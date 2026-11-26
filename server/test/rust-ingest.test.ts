@@ -226,6 +226,10 @@ test("Rust preserves legacy album permissions and scoped public shares over HTTP
   });
   assert.equal(created.statusCode, 201);
   const album = `/v1/albums/${created.json().id}`;
+  legacy.db.sqlite.prepare("UPDATE assets SET gps_lat = ?, gps_lon = ?, place_name = NULL WHERE id = ?")
+    .run(-23.25, 46.75, first);
+  legacy.db.sqlite.prepare("UPDATE assets SET gps_lat = ?, gps_lon = ?, place_name = ? WHERE id = ?")
+    .run(-22.9, 43.2, "Rio", second);
   const rust = await startRust(root);
   t.after(async () => {
     await rust.stop();
@@ -242,6 +246,14 @@ test("Rust preserves legacy album permissions and scoped public shares over HTTP
     for (const label of labels) assert.deepEqual(actual.value[label], expected.json()[label], label);
     const added = await rust.send("POST", album + "/assets", { assetIds: [second] }, friend);
     assert.equal(added.status, permission === "view" ? 403 : 200);
+  }
+  for (const endpoint of ["/v1/timeline/buckets", "/v1/places"]) {
+    for (const headers of [undefined, friend]) {
+      const expected = await legacy.app.inject({ url: endpoint, headers });
+      const actual = await rust.send("GET", endpoint, undefined, headers);
+      assert.equal(actual.status, expected.statusCode);
+      assert.deepEqual(actual.value, expected.json());
+    }
   }
   const share = await rust.send("POST", "/v1/shares", { assetId: first, expiresInHours: 1, allowDownload: false });
   assert.equal(share.status, 201);
@@ -324,4 +336,63 @@ test("Rust initializes a fresh volume that the legacy server can reopen", { skip
   } finally {
     await node.close();
   }
+});
+
+test("Rust pairing preserves the discovery contract and completes a one-time owner-approved claim", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-pair-"));
+  const legacy = await withLegacyFixture(root);
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await legacy.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const manifestPath = "/.well-known/suite-service.json";
+  assert.deepEqual((await rust.send("GET", manifestPath)).value, (await legacy.app.inject({ url: manifestPath })).json());
+  const sessionPath = "/v1/admin/pair/session";
+  assert.equal((await rust.send("POST", sessionPath, { urls: ["https://100.64.0.1"] })).status, 400);
+  assert.equal((await rust.send("POST", sessionPath, { urls: ["https://a.example"] }, { "x-forwarded-for": "100.64.0.1" })).status, 401);
+  const session = await rust.send("POST", sessionPath, { urls: ["https://h.example:8480"] });
+  assert.equal(session.status, 200);
+  const uri = new URL(session.value.uri);
+  assert.equal(uri.protocol, "fototeca:");
+  assert.equal(uri.searchParams.get("v"), "2");
+  assert.equal(uri.searchParams.get("pair"), session.value.secret);
+  assert.deepEqual(uri.searchParams.getAll("url"), session.value.urls);
+  assert.match(session.value.qrSvg, /<svg/);
+  const png = Buffer.from(session.value.qrDataUrl.split(",")[1], "base64");
+  assert.equal((await sharp(png).metadata()).format, "png");
+  const protocol = await import("../src/pairing/pairing-v2.js");
+  const claimPath = "/v1/pair/claim";
+  const payload = { secret: session.value.secret, nonce: "0123456789abcdef", device: "Phone", platform: "ios" };
+  const claims = await Promise.all(Array.from({ length: 5 }, () => rust.send("POST", claimPath, payload)));
+  assert.deepEqual(claims.map((claim) => claim.status), [202, 202, 202, 202, 202]);
+  assert.equal((await rust.send("POST", claimPath, payload)).value.error, "too_many_claims");
+  const first = claims[0].value;
+  assert.equal(first.code, protocol.computeVerificationCode(payload.secret, payload.nonce));
+  const firstPath = claimPath + "/" + first.requestId;
+  assert.equal((await rust.send("GET", firstPath)).status, 401);
+  const proof = { "x-pair-secret": payload.secret };
+  assert.equal((await rust.send("GET", firstPath, undefined, proof)).value.status, "pending");
+  const approvedPath = "/v1/admin/pair/pending/" + first.requestId + "/approve";
+  const results = await Promise.all([
+    rust.send("POST", approvedPath, {}),
+    rust.send("POST", approvedPath, {}),
+  ]);
+  assert.deepEqual(results.map((result) => result.status).sort(), [200, 409]);
+  const approved = await rust.send("GET", firstPath, undefined, proof);
+  assert.equal(approved.value.status, "approved");
+  const secondPath = claimPath + "/" + claims[1].value.requestId;
+  assert.equal((await rust.send("GET", secondPath, undefined, proof)).value.status, "denied");
+  const auth = { authorization: "Bearer " + approved.value.token, "x-forwarded-for": "100.64.0.1" };
+  const identity = await rust.send("GET", "/v1/pair", undefined, auth);
+  assert.deepEqual(identity.value, (await legacy.app.inject({ url: "/v1/pair", headers: auth })).json());
+  const exported = path.join(root, "devices.json");
+  const deviceFile = await fs.readFile(exported, "utf8");
+  assert.equal((await fs.stat(exported)).mode & 0o777, 0o600);
+  assert.ok(!deviceFile.includes(approved.value.token));
+  assert.equal(JSON.parse(deviceFile).devices[0].tokenHash, sha(Buffer.from(approved.value.token)));
+  assert.equal((await rust.send("POST", firstPath + "/ack", undefined, proof)).status, 200);
+  assert.equal((await rust.send("GET", firstPath, undefined, proof)).status, 404);
+  assert.equal((await rust.send("POST", claimPath, payload)).status, 410);
 });
