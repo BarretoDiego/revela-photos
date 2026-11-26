@@ -429,3 +429,92 @@ test("Rust serves PWA assets and browser CORS without allowing cross-origin loop
   assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /authorization/i);
   assert.equal((await rust.send("GET", "/v1/admin/devices", undefined, { origin })).status, 401);
 });
+
+test("Rust demo preserves the synthetic originals, labels, places and sample album across restart", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-demo-"));
+  const node = await createFototecaServer(loadConfig({ dataDir: path.join(root, "node"), demoMode: true }), { startWorker: false });
+  const dataDir = path.join(root, "rust");
+  let rust = await startRust(dataDir, { FOTOTECA_DEMO_MODE: "1" });
+  t.after(async () => {
+    await rust.stop();
+    await node.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const assetsPath = "/v1/assets";
+  const legacy = await node.app.inject({ url: assetsPath });
+  const ads = (await rust.send("GET", assetsPath)).value.assets;
+  assert.equal(ads.length, 4);
+  const fields = ["filename", "mimeType", "takenAt", "width", "height", "location", "favorite", "syncState"];
+  for (const [i, old] of legacy.json().assets.entries()) {
+    for (const field of fields) assert.deepEqual(ads[i][field], old[field], field);
+    assert.deepEqual((await rust.send("GET", ads[i].urls.original)).bytes.subarray(0, 2), Buffer.from([0xff, 0xd8]));
+  }
+  const album = (await rust.send("GET", "/v1/albums")).value.albums[0];
+  assert.equal(album.title, "Viagens & Luz Natural");
+  assert.equal(album.assetCount, 4);
+  assert.equal((await rust.send("GET", assetsPath, undefined, { "x-forwarded-for": "100.64.0.1" })).status, 401);
+  await rust.stop();
+  rust = await startRust(dataDir, { FOTOTECA_DEMO_MODE: "1" });
+  assert.deepEqual((await rust.send("GET", assetsPath)).value.assets.map(({ id }: { id: string }) => id),
+    ads.map(({ id }: { id: string }) => id));
+  assert.equal((await rust.send("GET", "/v1/albums")).value.albums[0].id, album.id);
+});
+
+test("Rust redundancy preserves local access, retry state, dry runs and provider confirmation", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-redundancy-"));
+  const commands = path.join(root, "bin");
+  const captured = path.join(root, "backup.bin");
+  const permit = path.join(root, "allow-backup");
+  await fs.mkdir(commands);
+  await fs.writeFile(path.join(commands, "rclone"), `#!/bin/sh
+case "$1" in
+  version) exit 0 ;;
+  listremotes) echo "fixture:" ;;
+  copyto)
+    if [ ! -f "$TEST_REVELA_PERMIT" ]; then
+      printf '%s\n' "provider message contains a secret" >&2
+      exit 1
+    fi
+    cp "$6" "$TEST_REVELA_CAPTURE"
+    ;;
+esac
+`, { mode: 0o755 });
+  const rust = await startRust(path.join(root, "data"), {
+    PATH: commands + path.delimiter + process.env.PATH,
+    TEST_REVELA_CAPTURE: captured, TEST_REVELA_PERMIT: permit,
+    FOTOTECA_GPHOTOS_OAUTH_CLIENT_ID: "", FOTOTECA_GPHOTOS_OAUTH_CLIENT_SECRET: "", FOTOTECA_GPHOTOS_OAUTH_REFRESH_TOKEN: "",
+  });
+  t.after(async () => {
+    await rust.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const base = "/v1/admin/redundancy";
+  const original = await sharp({ create: { width: 60, height: 52, channels: 3, background: "green" } }).png().toBuffer();
+  const uploaded = await rust.send("POST", "/v1/assets/upload", original, { "content-type": "image/png", "x-file-name": "redundancy.png" });
+  assert.equal(uploaded.status, 201);
+  const initial = await rust.send("GET", base + "/status");
+  assert.equal(initial.value.counts.syncedHomelab, 1);
+  assert.equal(initial.value.running, false);
+  const dry = await rust.send("POST", base + "/run");
+  assert.deepEqual(dry.value.summary, { ran: true, processed: 1, succeeded: 1, failed: 0, dryRun: true, adapter: "dry_run" });
+  assert.equal(dry.value.status.counts.backedUpGphotos, 0);
+
+  let patched = await rust.send("PATCH", base + "/config", { adapter: "gphotos_oauth", dryRun: false });
+  assert.equal(patched.value.status.readiness.configured, false);
+  assert.equal((await rust.send("POST", base + "/run")).value.summary.ran, false);
+  patched = await rust.send("PATCH", base + "/config", { adapter: "rclone", rcloneRemote: "fixture:album" });
+  assert.equal(patched.value.status.readiness.configured, true);
+  const failed = await rust.send("POST", base + "/run");
+  assert.equal(failed.value.summary.failed, 1);
+  assert.equal(failed.value.status.counts.failedPendingRetry, 1);
+  assert.ok(!JSON.stringify(failed.value).includes("provider message contains a secret"));
+  assert.deepEqual((await rust.send("GET", uploaded.value.asset.urls.original)).bytes, original);
+  assert.equal((await rust.send("POST", base + "/run")).value.summary.processed, 0);
+  const reset = await rust.send("POST", base + "/retry-failed");
+  assert.equal(reset.value.resetCount, 1);
+  await fs.writeFile(permit, "");
+  const confirmed = await rust.send("POST", base + "/run");
+  assert.equal(confirmed.value.summary.succeeded, 1);
+  assert.equal(confirmed.value.status.counts.backedUpGphotos, 1);
+  assert.deepEqual(await fs.readFile(captured), original);
+});

@@ -2,11 +2,13 @@ mod admin;
 mod albums;
 mod assets;
 mod collections;
+mod demo;
 mod ingest;
 mod media;
 mod mutations;
 mod pairing;
 mod pipeline;
+mod redundancy;
 mod schema;
 mod shares;
 mod storage;
@@ -42,6 +44,7 @@ struct App {
     lan_fp: Option<String>,
     pairing: pairing::Pairing,
     web_dist: Option<PathBuf>,
+    redundancy: redundancy::Worker,
 }
 
 #[derive(Clone, Copy)]
@@ -55,6 +58,13 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route("/v1/admin/redundancy/status", get(redundancy::status))
+        .route("/v1/admin/redundancy/config", patch(redundancy::patch))
+        .route("/v1/admin/redundancy/run", post(redundancy::run))
+        .route(
+            "/v1/admin/redundancy/retry-failed",
+            post(redundancy::retry_failed),
+        )
         .route("/v1/timeline/buckets", get(collections::timeline))
         .route("/v1/places", get(collections::places))
         .route("/.well-known/suite-service.json", get(manifest))
@@ -429,6 +439,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .filter(|value| !value.is_empty()),
         pairing: pairing::Pairing::default(),
         web_dist: web::directory(),
+        redundancy: redundancy::Worker::new()?,
         public_urls: env::var("FOTOTECA_PUBLIC_URLS")
             .unwrap_or_default()
             .split(',')
@@ -442,6 +453,12 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .await
         .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
     ingest::clear_expired(&app).await?;
+    if schema::flag("FOTOTECA_DEMO_MODE", false) {
+        demo::seed(&app)
+            .await
+            .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+    }
+    let worker = redundancy::start(app.clone());
     let listener = TcpListener::bind((host.as_str(), port)).await?;
     eprintln!(
         "Revela Photos Rust candidate listening on {}",
@@ -453,6 +470,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     )
     .with_graceful_shutdown(shutdown())
     .await?;
+    worker.abort();
     Ok(())
 }
 

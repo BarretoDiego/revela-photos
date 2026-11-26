@@ -665,6 +665,36 @@ async fn direct_upload(
     Ok(ingest_reply(asset, duplicate))
 }
 
+pub async fn demo_scene(
+    app: &App,
+    owner: &str,
+    source: &Path,
+    filename: &str,
+    taken: &str,
+    place: &str,
+    jpeg: &[u8],
+) -> Result<String, Failure> {
+    let (asset, _) = ingest(
+        app,
+        IngestInput {
+            owner: owner.to_owned(),
+            source: source.to_owned(),
+            filename: filename.to_owned(),
+            mime: Some("image/jpeg".to_owned()),
+            sha: hex::encode(Sha256::digest(jpeg)),
+            size: jpeg.len() as i64,
+            taken: Some(taken.to_owned()),
+            place: Some(place.to_owned()),
+            session: None,
+        },
+    )
+    .await?;
+    asset.metadata["id"]
+        .as_str()
+        .map(str::to_owned)
+        .ok_or(Failure::Internal)
+}
+
 struct IngestInput {
     owner: String,
     source: PathBuf,

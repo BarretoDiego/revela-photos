@@ -49,7 +49,7 @@ fn setting(key: &str, default: &str) -> String {
         .unwrap_or_else(|| default.to_owned())
 }
 
-fn flag(key: &str, default: bool) -> bool {
+pub fn flag(key: &str, default: bool) -> bool {
     env::var(key)
         .ok()
         .filter(|value| !value.is_empty())
