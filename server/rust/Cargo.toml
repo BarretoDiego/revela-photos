@@ -16,6 +16,7 @@ thumbhash = "0.1"
 uuid = { version = "1", features = ["v4"] }
 webp = { version = "0.3", default-features = false }
 hex = "0.4"
+getrandom = "0.4"
 http-body-util = "0.1"
 percent-encoding = "2"
 rusqlite = { version = "0.32", features = ["bundled"] }

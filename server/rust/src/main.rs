@@ -1,8 +1,10 @@
+mod albums;
 mod assets;
 mod ingest;
 mod media;
 mod mutations;
 mod pipeline;
+mod shares;
 mod storage;
 
 use std::{
@@ -30,6 +32,7 @@ struct App {
     database: Arc<Database>,
     started: Instant,
     uploads: ingest::Uploads,
+    public_urls: Vec<String>,
 }
 
 #[derive(Clone, Copy)]
@@ -43,6 +46,28 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route("/v1/shares", get(shares::list).post(shares::create))
+        .route("/v1/shares/{id}", axum::routing::delete(shares::revoke))
+        .route("/v1/public/shares/{token}", get(shares::detail))
+        .route(
+            "/v1/public/shares/{token}/assets/{id}/{variant}",
+            get(shares::public_media),
+        )
+        .route("/v1/albums", get(albums::list).post(albums::create))
+        .route(
+            "/v1/albums/{id}",
+            get(albums::detail).delete(albums::remove),
+        )
+        .route("/v1/albums/{id}/assets", post(albums::add_assets))
+        .route(
+            "/v1/albums/{id}/assets/{assetId}",
+            axum::routing::delete(albums::remove_asset),
+        )
+        .route("/v1/albums/{id}/members", post(albums::add_member))
+        .route(
+            "/v1/albums/{id}/members/{userId}",
+            axum::routing::delete(albums::remove_member),
+        )
         .route("/v1/assets/upload", post(ingest::upload))
         .route("/v1/uploads/init", post(ingest::init))
         .route("/v1/uploads/{id}", patch(ingest::patch))
@@ -347,6 +372,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         database: Arc::new(database),
         started: Instant::now(),
         uploads: ingest::Uploads::new(),
+        public_urls: env::var("FOTOTECA_PUBLIC_URLS")
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|v| !v.is_empty())
+            .map(str::to_owned)
+            .collect(),
     });
     ingest::clear_expired(&app).await?;
     let listener = TcpListener::bind((host.as_str(), port)).await?;

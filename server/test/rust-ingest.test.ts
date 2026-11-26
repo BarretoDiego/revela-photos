@@ -202,3 +202,65 @@ test("Rust generates real video MP4/HLS and links Live Photo motion", { skip: !h
   assert.equal(part.status, 206);
   assert.equal(part.bytes.length, 16);
 });
+
+test("Rust preserves legacy album permissions and scoped public shares over HTTP", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-shares-"));
+  const legacy = await withLegacyFixture(root);
+  const user = legacy.db.createUser("ana", "Ana", "friend");
+  const token = "rust-parity-fixture-token";
+  legacy.db.createDevice({ userId: user.id, name: "Fixture", platform: "web", role: "friend", tokenHash: sha(Buffer.from(token)) });
+  const png = await sharp({ create: { width: 90, height: 80, channels: 3, background: "coral" } }).png().toBuffer();
+  const createAsset = async (body: Buffer, auth?: Record<string, string>) => {
+    const asset = await legacy.app.inject({
+      method: "POST", url: "/v1/assets/upload", payload: body,
+      headers: { "content-type": "image/png", "x-file-name": "fixture.png", ...auth },
+    });
+    assert.equal(asset.statusCode, 201);
+    return asset.json().asset.id as string;
+  };
+  const friend = { authorization: `Bearer ${token}`, "x-forwarded-for": "100.64.5.9" };
+  const first = await createAsset(png);
+  const second = await createAsset(await sharp(png).flop().resize(89).png().toBuffer(), friend);
+  const created = await legacy.app.inject({
+    method: "POST", url: "/v1/albums", payload: { title: "Test album", assetIds: [first] },
+  });
+  assert.equal(created.statusCode, 201);
+  const album = `/v1/albums/${created.json().id}`;
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await legacy.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const labels = ["id", "title", "description", "ownerId", "coverAssetId", "assetCount", "permission"];
+  assert.equal((await rust.send("GET", album, undefined, friend)).status, 404);
+  for (const permission of ["view", "contribute"]) {
+    assert.equal((await rust.send("POST", album + "/members", { userId: user.id, permission })).status, 200);
+    const expected = await legacy.app.inject({ url: album, headers: friend });
+    const actual = await rust.send("GET", album, undefined, friend);
+    assert.equal(actual.status, expected.statusCode);
+    for (const label of labels) assert.deepEqual(actual.value[label], expected.json()[label], label);
+    const added = await rust.send("POST", album + "/assets", { assetIds: [second] }, friend);
+    assert.equal(added.status, permission === "view" ? 403 : 200);
+  }
+  const share = await rust.send("POST", "/v1/shares", { assetId: first, expiresInHours: 1, allowDownload: false });
+  assert.equal(share.status, 201);
+  const { apiPath, id } = share.value;
+  const shown = await rust.send("GET", apiPath);
+  const legacyShown = await legacy.app.inject({ url: apiPath });
+  assert.equal(shown.status, 200);
+  assert.deepEqual(shown.value, legacyShown.json());
+  assert.equal(shown.value.assets[0].originalRelPath, null);
+  assert.equal(shown.value.assets[0].gphotos.mediaId, null);
+  assert.equal((await rust.send("GET", apiPath + "/assets/" + first + "/original")).status, 403);
+  assert.equal((await rust.send("GET", apiPath + "/assets/" + second + "/thumb")).status, 404);
+  assert.equal((await rust.send("GET", shown.value.assets[0].urls.thumb)).status, 200);
+  const downloadable = await rust.send("POST", "/v1/shares", { assetId: first, allowDownload: true });
+  const partial = await rust.send("GET", downloadable.value.apiPath + "/assets/" + first + "/original", undefined, { range: "bytes=0-7" });
+  assert.equal(partial.status, 206);
+  assert.deepEqual(partial.bytes, png.subarray(0, 8));
+  legacy.db.sqlite.prepare("UPDATE share_links SET expires_at = ? WHERE id = ?").run("2000-01-01T00:00:00.000Z", id);
+  assert.equal((await rust.send("GET", apiPath)).status, 404);
+  assert.equal((await rust.send("DELETE", "/v1/shares/" + downloadable.value.id)).status, 200);
+  assert.equal((await rust.send("GET", downloadable.value.apiPath)).status, 404);
+});
