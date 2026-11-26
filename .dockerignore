@@ -7,4 +7,5 @@
 .env.*
 data
 mobile
+!mobile/src/pairing/hmac.ts
 **/target

@@ -7,6 +7,9 @@ COPY server/package.json ./server/
 COPY web/package.json ./web/
 RUN npm ci --workspaces
 COPY web ./web
+# The PWA type-checks against the shared pairing helpers of the server and mobile client.
+COPY server/src/pairing/route-policy.ts ./server/src/pairing/
+COPY mobile/src/pairing/hmac.ts ./mobile/src/pairing/
 RUN npm --workspace web run build
 
 FROM rust:1.96-bookworm AS rust-builder
@@ -29,4 +32,6 @@ ENV FOTOTECA_DATA_DIR=/data
 ENV FOTOTECA_WEB_DIST=/app/web/dist
 VOLUME ["/data"]
 EXPOSE 4880
+HEALTHCHECK --interval=30s --timeout=5s --retries=3 \
+  CMD curl --fail --silent "http://127.0.0.1:${FOTOTECA_PORT}/healthz" || exit 1
 CMD ["revela-photos"]
