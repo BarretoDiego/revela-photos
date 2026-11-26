@@ -27,8 +27,10 @@ services:
       FOTOTECA_GPHOTOS_OAUTH_REFRESH_TOKEN: "${FOTOTECA_GPHOTOS_OAUTH_REFRESH_TOKEN:-}"
       FOTOTECA_GPHOTOS_RATE_LIMIT_PER_MIN: "${FOTOTECA_GPHOTOS_RATE_LIMIT_PER_MIN:-20}"
       FOTOTECA_GPHOTOS_POLL_MS: "${FOTOTECA_GPHOTOS_POLL_MS:-30000}"
+    # Dados persistentes: volume nomeado por padrão; para um disco de dados dedicado
+    # defina FOTOTECA_HOST_DATA_DIR=<SUITE_DATA_ROOT>/fototeca no .env (veja .env.example).
     volumes:
-      - fototeca_data:/data
+      - "${FOTOTECA_HOST_DATA_DIR:-fototeca_data}:/data"
       # Optional: mount the rclone config directory so rclone can refresh OAuth tokens
       # - ~/.config/rclone:/root/.config/rclone
     healthcheck:

@@ -41,6 +41,10 @@ O servidor escuta em `127.0.0.1:4880`. A PWA de desenvolvimento usa a porta `517
 
 Em `mobile/`, use `npx expo start` para desenvolver e `npx expo export --platform all` para gerar os bundles. O acesso aos recursos originais do iOS e a execução em segundo plano requerem uma build nativa. Em um aparelho pareado, rode **Sincronizar agora** uma vez para conceder acesso à mídia. O resultado de cada ciclo inclui os arquivos que não estavam disponíveis para leitura.
 
+## Armazenamento
+
+Tudo o que a Fototeca guarda fica em `FOTOTECA_DATA_DIR` (`library/` com os originais, `cache/` com miniaturas, prévias e streams, `tmp/uploads/`, `fototeca.sqlite` e `devices.json`). Em disco de dados dedicado, siga a convenção da suite (`docs/storage-layout.md` no workspace): `FOTOTECA_DATA_DIR=<SUITE_DATA_ROOT>/fototeca` na execução nativa/systemd, ou `FOTOTECA_HOST_DATA_DIR=<SUITE_DATA_ROOT>/fototeca` no Docker Compose (vazio mantém o volume nomeado).
+
 ## Deploy no Homelab
 
 ### Subir o servidor local
