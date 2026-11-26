@@ -140,7 +140,7 @@ fn router(app: Arc<App>) -> Router {
 
 async fn manifest() -> impl IntoResponse {
     Json(json!({
-        "suite":"barreto-suite","schemaVersion":1,"app":"fototeca","displayName":"Fototeca",
+        "suite":"selfstream","schemaVersion":1,"app":"fototeca","displayName":"Fototeca",
         "version":"0.1.0","pairing":{"version":2,"scheme":"fototeca://pair","claimPath":"/v1/pair/claim"},
         "capabilities":pairing::CAPABILITIES,"healthPath":"/healthz","license":"AGPL-3.0-or-later",
     }))

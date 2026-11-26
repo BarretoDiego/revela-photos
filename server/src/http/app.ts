@@ -298,7 +298,7 @@ export async function createFototecaServer(
   });
 
   app.get("/.well-known/suite-service.json", async () => ({
-    suite: "barreto-suite",
+    suite: "selfstream",
     schemaVersion: 1,
     app: "fototeca",
     displayName: "Fototeca",

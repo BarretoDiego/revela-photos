@@ -26,7 +26,7 @@ test("Suite discovery manifest, upload, SHA-256 dedup, derivatives, resumable up
     const manifestRes = await ctx.app.inject({ method: "GET", url: "/.well-known/suite-service.json" });
     assert.equal(manifestRes.statusCode, 200);
     const manifest = manifestRes.json();
-    assert.equal(manifest.suite, "barreto-suite");
+    assert.equal(manifest.suite, "selfstream");
     assert.equal(manifest.schemaVersion, 1);
     assert.equal(manifest.app, "fototeca");
     assert.equal(manifest.pairing.version, 2);
