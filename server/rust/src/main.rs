@@ -10,6 +10,7 @@ mod pipeline;
 mod schema;
 mod shares;
 mod storage;
+mod web;
 
 use std::{
     collections::HashMap,
@@ -40,6 +41,7 @@ struct App {
     server_name: String,
     lan_fp: Option<String>,
     pairing: pairing::Pairing,
+    web_dist: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +122,8 @@ fn router(app: Arc<App>) -> Router {
         .route("/v1/assets/{id}/preview", get(preview))
         .route("/v1/assets/{id}/stream", get(playback))
         .route("/v1/assets/{id}/hls/{segment}", get(hls))
+        .fallback(web::fallback)
+        .layer(web::cors())
         .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
 }
@@ -424,6 +428,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(|value| value.trim().to_ascii_lowercase())
             .filter(|value| !value.is_empty()),
         pairing: pairing::Pairing::default(),
+        web_dist: web::directory(),
         public_urls: env::var("FOTOTECA_PUBLIC_URLS")
             .unwrap_or_default()
             .split(',')

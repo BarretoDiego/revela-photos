@@ -37,9 +37,9 @@ function listen(process: ChildProcess): Promise<string> {
   });
 }
 
-async function startRust(dataDir: string) {
+async function startRust(dataDir: string, env?: Record<string, string>) {
   const process = spawn(binary, {
-    env: { ...globalThis.process.env, FOTOTECA_DATA_DIR: dataDir, FOTOTECA_HOST: "127.0.0.1", FOTOTECA_PORT: "0" },
+    env: { ...globalThis.process.env, FOTOTECA_DATA_DIR: dataDir, FOTOTECA_HOST: "127.0.0.1", FOTOTECA_PORT: "0", ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
   const origin = await listen(process);
@@ -51,7 +51,7 @@ async function startRust(dataDir: string) {
       const response = await fetch(origin + url, { method, body: payload, headers: initHeaders });
       const bytes = Buffer.from(await response.arrayBuffer());
       const content = response.headers.get("content-type");
-      return { status: response.status, content, bytes, value: (content?.startsWith("application/json") ? JSON.parse(bytes.toString()) : undefined) as T };
+      return { status: response.status, headers: response.headers, content, bytes, value: (content?.startsWith("application/json") ? JSON.parse(bytes.toString()) : undefined) as T };
     },
     stop: async () => {
       if (process.exitCode !== null) return;
@@ -395,4 +395,37 @@ test("Rust pairing preserves the discovery contract and completes a one-time own
   assert.equal((await rust.send("POST", firstPath + "/ack", undefined, proof)).status, 200);
   assert.equal((await rust.send("GET", firstPath, undefined, proof)).status, 404);
   assert.equal((await rust.send("POST", claimPath, payload)).status, 410);
+});
+
+test("Rust serves PWA assets and browser CORS without allowing cross-origin loopback administration", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-pwa-"));
+  const web = path.join(root, "web");
+  await fs.mkdir(path.join(web, "assets"), { recursive: true });
+  const index = "<!doctype html><title>Revela fixture</title>";
+  await fs.writeFile(path.join(web, "index.html"), index);
+  await fs.writeFile(path.join(web, "assets", "fixture.js"), "console.log('fixture');");
+  const rust = await startRust(path.join(root, "data"), { FOTOTECA_WEB_DIST: web });
+  t.after(async () => {
+    await rust.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const share = await rust.send("GET", "/share/public-token");
+  assert.equal(share.status, 200);
+  assert.match(share.content ?? "", /^text\/html/);
+  assert.equal(share.bytes.toString(), index);
+  const script = await rust.send("GET", "/assets/fixture.js");
+  assert.equal(script.status, 200);
+  assert.match(script.content ?? "", /javascript/);
+  assert.equal(script.bytes.toString(), "console.log('fixture');");
+  assert.equal((await rust.send("HEAD", "/assets/fixture.js")).bytes.length, 0);
+  assert.equal((await rust.send("GET", "/v1/invalid")).value.error, "not_found");
+  assert.equal((await rust.send("GET", "/.well-known/invalid")).status, 404);
+  const origin = "https://browser.example";
+  const preflight = await rust.send("OPTIONS", "/v1/uploads/init", undefined, {
+    origin, "access-control-request-method": "POST", "access-control-request-headers": "authorization,content-type",
+  });
+  assert.ok(preflight.status >= 200 && preflight.status < 300);
+  assert.equal(preflight.headers.get("access-control-allow-origin"), origin);
+  assert.match(preflight.headers.get("access-control-allow-headers") ?? "", /authorization/i);
+  assert.equal((await rust.send("GET", "/v1/admin/devices", undefined, { origin })).status, 401);
 });
