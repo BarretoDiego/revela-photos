@@ -299,3 +299,29 @@ test("Rust admin device revocation persists with a private token-hash export", {
   assert.equal(JSON.parse(payload).devices[0].tokenHash, device.token_hash);
   assert.ok(JSON.parse(payload).devices[0].revokedAt);
 });
+
+test("Rust initializes a fresh volume that the legacy server can reopen", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-fresh-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const dataDir = path.join(root, "new-volume");
+  const candidate = await startRust(dataDir);
+  t.after(() => candidate.stop());
+  const health = await candidate.send("GET", "/healthz");
+  assert.equal(health.status, 200);
+  const users = await candidate.send("GET", "/v1/admin/users");
+  assert.deepEqual(users.value.users.map(({ id }: { id: string }) => id), ["owner-default"]);
+  const contents = await candidate.send("GET", "/v1/assets");
+  assert.deepEqual(contents.value.assets, []);
+  const png = await sharp({ create: { width: 65, height: 49, channels: 3, background: "coral" } }).png().toBuffer();
+  const upload = await candidate.send("POST", "/v1/assets/upload", png, { "content-type": "image/png", "x-file-name": "fresh.png" });
+  assert.equal(upload.status, 201);
+  await candidate.stop();
+  const node = await withLegacyFixture(dataDir);
+  try {
+    const response = await node.app.inject({ url: upload.value.asset.urls.original });
+    assert.equal(response.statusCode, 200);
+    assert.deepEqual(response.rawPayload, png);
+  } finally {
+    await node.close();
+  }
+});

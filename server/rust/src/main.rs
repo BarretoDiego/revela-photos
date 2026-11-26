@@ -5,6 +5,7 @@ mod ingest;
 mod media;
 mod mutations;
 mod pipeline;
+mod schema;
 mod shares;
 mod storage;
 
@@ -371,6 +372,7 @@ fn error(status: StatusCode, code: &'static str) -> Response {
 async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let root =
         env::var_os("FOTOTECA_DATA_DIR").map_or_else(|| PathBuf::from("./data"), PathBuf::from);
+    fs::create_dir_all(&root).await?;
     let root = fs::canonicalize(root).await?;
     let database = Database::open(&root.join("fototeca.sqlite"))?;
     let host = env::var("FOTOTECA_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
@@ -390,6 +392,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
             .map(str::to_owned)
             .collect(),
     });
+    let devices_root = app.root.clone();
+    albums::db_action(&app, move |db| admin::export_devices(db, &devices_root))
+        .await
+        .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
     ingest::clear_expired(&app).await?;
     let listener = TcpListener::bind((host.as_str(), port)).await?;
     eprintln!(

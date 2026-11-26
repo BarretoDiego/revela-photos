@@ -4,9 +4,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use rusqlite::{
-    Connection, OpenFlags, OptionalExtension, Row, params_from_iter, types::Value as SqlValue,
-};
+use rusqlite::{Connection, OptionalExtension, Row, params_from_iter, types::Value as SqlValue};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -27,13 +25,9 @@ pub struct MediaAsset {
 
 impl Database {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let mut conn = Connection::open(path)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
-        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
-        conn.query_row("SELECT 1 FROM assets LIMIT 1", [], |row| {
-            row.get::<_, i32>(0)
-        })
-        .optional()?;
+        crate::schema::initialize(&mut conn)?;
         Ok(Self {
             connection: Mutex::new(conn),
         })
