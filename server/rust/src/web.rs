@@ -57,7 +57,14 @@ pub async fn fallback(State(app): State<Arc<App>>, mut request: Request) -> Resp
 
 pub fn directory() -> Option<PathBuf> {
     let path = std::env::var_os("FOTOTECA_WEB_DIST").map_or_else(
-        || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/dist"),
+        || {
+            let local = PathBuf::from("web/dist");
+            if local.is_dir() {
+                local
+            } else {
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../web/dist")
+            }
+        },
         PathBuf::from,
     );
     path.is_dir().then_some(path)

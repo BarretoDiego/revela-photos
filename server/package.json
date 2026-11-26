@@ -5,9 +5,9 @@
   "type": "module",
   "license": "AGPL-3.0-or-later",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
-    "build": "tsc -p tsconfig.json",
-    "start": "node dist/index.js",
+    "dev": "cargo run --locked --manifest-path rust/Cargo.toml",
+    "build": "cargo build --locked --release --manifest-path rust/Cargo.toml",
+    "start": "./rust/target/release/revela-photos",
     "typecheck": "tsc --noEmit -p tsconfig.json",
     "test": "tsx --test test/*.test.ts"
   },

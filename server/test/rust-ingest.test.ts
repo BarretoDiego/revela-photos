@@ -518,3 +518,24 @@ esac
   assert.equal(confirmed.value.status.counts.backedUpGphotos, 1);
   assert.deepEqual(await fs.readFile(captured), original);
 });
+
+test("the packaged Rust owner-token command issues legacy-compatible credentials", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-cli-"));
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const token = execFileSync(binary, ["owner-token", "Owner browser"], {
+    env: { ...process.env, FOTOTECA_DATA_DIR: root },
+    encoding: "utf8",
+  }).trim();
+  assert.match(token, /^[0-9a-f]{64}$/);
+  const auth = { authorization: "Bearer " + token, "x-forwarded-for": "100.64.0.1" };
+  assert.equal((await rust.send("GET", "/v1/pair", undefined, auth)).value.role, "owner");
+  const devicePath = path.join(root, "devices.json");
+  const exported = JSON.parse(await fs.readFile(devicePath, "utf8"));
+  assert.equal((await fs.stat(devicePath)).mode & 0o777, 0o600);
+  assert.equal(exported.devices[0].name, "Owner browser");
+  assert.equal(exported.devices[0].tokenHash, sha(Buffer.from(token)));
+});

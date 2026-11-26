@@ -3,7 +3,7 @@ use std::{
     io::{self, Write},
     net::SocketAddr,
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
 };
 
@@ -15,11 +15,13 @@ use axum::{
 };
 use rusqlite::{Connection, Row};
 use serde_json::{Value, json};
+use sha2::{Digest, Sha256};
 use uuid::Uuid;
 
 use crate::{
     App,
     albums::{db_action, json_response},
+    assets::Database,
     ingest::{Failure, actor},
     pipeline::iso_now,
 };
@@ -234,4 +236,46 @@ pub fn export_devices(db: &Connection, root: &Path) -> Result<(), Failure> {
         let _ = fs::remove_file(tmp);
     }
     result.map_err(|error: io::Error| error.into())
+}
+
+pub async fn issue_owner_token(
+    database: Arc<Database>,
+    root: PathBuf,
+    arguments: &[String],
+) -> Result<String, Failure> {
+    let name = arguments
+        .join(" ")
+        .trim()
+        .chars()
+        .take(100)
+        .collect::<String>();
+    let name = if name.is_empty() {
+        "Navegador do dono".to_owned()
+    } else {
+        name
+    };
+    let mut random = [0; 32];
+    getrandom::fill(&mut random).map_err(|_| Failure::Internal)?;
+    let token = hex::encode(random);
+    let hash = hex::encode(Sha256::digest(token.as_bytes()));
+    database.run(move |db| {
+        Ok((|| {
+            let tx = db.transaction()?;
+            let owner: String = tx.query_row(
+                "SELECT id FROM users WHERE role='owner' ORDER BY created_at ASC LIMIT 1",
+                [],
+                |row| row.get(0),
+            )?;
+            let id = Uuid::new_v4().to_string();
+            tx.execute("INSERT INTO devices (id,user_id,name,platform,role,token_hash,created_at,last_seen_at)
+                VALUES (?1,?2,?3,'web','owner',?4,?5,?5)",(&id,owner,name,hash,iso_now()))?;
+            tx.commit()?;
+            if let Err(error) = export_devices(db, &root) {
+                db.execute("DELETE FROM devices WHERE id=?1",[&id])?;
+                return Err(error);
+            }
+            Ok(())
+        })())
+    }).await??;
+    Ok(token)
 }

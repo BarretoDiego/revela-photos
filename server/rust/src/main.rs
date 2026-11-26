@@ -419,6 +419,19 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     fs::create_dir_all(&root).await?;
     let root = fs::canonicalize(root).await?;
     let database = Database::open(&root.join("fototeca.sqlite"))?;
+    let arguments = env::args().skip(1).collect::<Vec<_>>();
+    if let Some(command) = arguments.first() {
+        if command != "owner-token" {
+            return Err(
+                std::io::Error::other("usage: revela-photos [owner-token [device name]]").into(),
+            );
+        }
+        let token = admin::issue_owner_token(Arc::new(database), root, &arguments[1..])
+            .await
+            .map_err(|error| std::io::Error::other(format!("{error:?}")))?;
+        println!("{token}");
+        return Ok(());
+    }
     let host = env::var("FOTOTECA_HOST").unwrap_or_else(|_| "127.0.0.1".to_owned());
     let port = env::var("FOTOTECA_PORT")
         .unwrap_or_else(|_| "4880".to_owned())
