@@ -8,8 +8,16 @@ Este projeto utiliza bibliotecas e ferramentas de código aberto cujas licenças
 
 | Pacote / Ferramenta | Licença | Uso |
 |---|---|---|
-| Node.js (`node:sqlite`, `node:crypto`, `node:http`) | MIT | Runtime, SQLite WAL nativo e criptografia |
-| Fastify (`fastify`, `@fastify/cors`, `@fastify/static`) | MIT | Servidor HTTP de alta performance e streaming |
+| Axum, Tokio e Tower HTTP | MIT | Servidor HTTP assíncrono, arquivos estáticos e CORS |
+| rusqlite / SQLite | MIT / domínio público | Banco local e persistência em modo WAL |
+| image, webp / libwebp | MIT OR Apache-2.0 / BSD-3-Clause | Miniaturas e prévias rasterizadas em WebP |
+| resvg | Apache-2.0 OR MIT | Rasterização local de SVG para derivados em WebP |
+| kamadak-exif | BSD-2-Clause | Extração de metadados EXIF |
+| qrcode (Rust) | MIT OR Apache-2.0 | QR Code SVG e PNG de pareamento |
+| sha2, hmac e getrandom | MIT OR Apache-2.0 | Hashes de integridade, códigos de verificação e tokens individuais |
+| reqwest / rustls | MIT OR Apache-2.0 / Apache-2.0 OR ISC OR MIT | Cliente HTTPS do backup via Google Photos |
+| Node.js (`node:sqlite`, `node:crypto`, `node:http`) | MIT | Servidor de referência usado em testes de compatibilidade |
+| Fastify (`fastify`, `@fastify/cors`, `@fastify/static`) | MIT | Servidor HTTP de referência para testes de compatibilidade |
 | Sharp (`sharp`, libvips) | Apache-2.0 / LGPL-3.0 | Geração de thumbnails WebP (`320px`), previews HD (`1600px`) e leitura de dimensões |
 | exifr (`exifr`) | MIT | Extração de metadados EXIF, câmera, data e GPS (JPEG/HEIC/TIFF/RAW/PNG) |
 | thumbhash (`thumbhash`) | MIT | Geração de micro-placeholders compactos para carregamento instantâneo |

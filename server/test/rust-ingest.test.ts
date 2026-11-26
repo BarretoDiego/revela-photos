@@ -295,6 +295,10 @@ test("Rust admin device revocation persists with a private token-hash export", {
   const friend = { authorization: "Bearer " + token, "x-forwarded-for": "100.64.5.9" };
   assert.equal((await rust.send("GET", admin, undefined, friend)).status, 403);
   assert.deepEqual((await rust.send("GET", admin)).value, (await legacy.app.inject({ url: admin })).json());
+  legacy.db.sqlite.prepare("UPDATE devices SET last_seen_at=? WHERE id=?").run(fixedTime, device.id);
+  assert.equal((await rust.send("GET", "/v1/assets", undefined, friend)).status, 200);
+  const active = (await rust.send("GET", admin)).value.devices[0];
+  assert.ok(active.last_seen_at > fixedTime);
   const created = await rust.send("POST", "/v1/admin/users", { username: "JOSÉ-02", displayName: "  José  " });
   assert.equal(created.status, 201);
   assert.equal(created.value.username, "jos-02");
@@ -586,5 +590,55 @@ test("Rust preserves uploaded SVG bytes and produces raster derivatives", { skip
     const bytestream = await rust.send("GET", asset.urls[variant]);
     assert.equal(bytestream.content, "image/webp");
     assert.equal((await sharp(bytestream.bytes).metadata()).width, 200);
+  }
+});
+
+test("Rust drains in-progress scheduled backups cleanly on shutdown", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-backup-shutdown-"));
+  const toolsDir = path.join(root, "bin");
+  const dataDir = path.join(root, "data");
+  const started = path.join(root, "started");
+  const finished = path.join(root, "finished");
+  await fs.mkdir(toolsDir);
+  await fs.writeFile(path.join(toolsDir, "rclone"), `#!/bin/sh
+case "$1" in
+  version) exit 0 ;;
+  listremotes) echo "fixture:" ;;
+  copyto)
+    touch "$TEST_REVELA_STARTED"
+    sleep 1
+    touch "$TEST_REVELA_FINISHED"
+    ;;
+esac
+`, { mode: 0o755 });
+  const rust = await startRust(dataDir, {
+    PATH: toolsDir + path.delimiter + process.env.PATH,
+    TEST_REVELA_STARTED: started, TEST_REVELA_FINISHED: finished,
+    FOTOTECA_GPHOTOS_ENABLED: "1", FOTOTECA_GPHOTOS_ADAPTER: "rclone",
+    FOTOTECA_GPHOTOS_DRY_RUN: "0", FOTOTECA_GPHOTOS_RCLONE_REMOTE: "fixture:", FOTOTECA_GPHOTOS_POLL_MS: "500",
+  });
+  t.after(async () => {
+    await rust.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const original = await sharp({ create: { width: 65, height: 45, channels: 3, background: "teal" } }).png().toBuffer();
+  const uploaded = await rust.send("POST", "/v1/assets/upload", original, {
+    "content-type": "image/png", "x-file-name": "finish.png",
+  });
+  assert.equal(uploaded.status, 201);
+  const deadline = Date.now() + 5000;
+  while (!existsSync(started) && Date.now() < deadline) {
+    await new Promise((resolve) => setTimeout(resolve, 40));
+  }
+  assert.ok(existsSync(started));
+  assert.ok(!existsSync(finished));
+  await rust.stop();
+  assert.ok(existsSync(finished));
+  const legacy = await withLegacyFixture(dataDir);
+  try {
+    const asset = (await legacy.app.inject({ url: "/v1/assets/" + uploaded.value.asset.id })).json().asset;
+    assert.equal(asset.syncState, "backed_up_gphotos");
+  } finally {
+    await legacy.close();
   }
 });

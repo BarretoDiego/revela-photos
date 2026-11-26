@@ -16,7 +16,7 @@ RUN cargo build --locked --release
 
 FROM debian:bookworm-slim AS runtime
 RUN apt-get update \
-  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl libheif-examples libimage-exiftool-perl \
+  && apt-get install -y --no-install-recommends ffmpeg ca-certificates curl fonts-dejavu-core libheif-examples libimage-exiftool-perl \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=rclone /usr/local/bin/rclone /usr/local/bin/rclone
 COPY --from=rust-builder /app/server/rust/target/release/revela-photos /usr/local/bin/revela-photos

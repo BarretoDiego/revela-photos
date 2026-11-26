@@ -120,9 +120,11 @@ pub fn authentication(
         let hash = hex::encode(Sha256::digest(token.as_bytes()));
         return connection
             .query_row(
-                "SELECT d.user_id, d.role FROM devices d JOIN users u ON u.id = d.user_id
-             WHERE d.token_hash = ?1 AND d.revoked_at IS NULL",
-                [hash],
+                "UPDATE devices SET last_seen_at=?2
+                 WHERE token_hash=?1 AND revoked_at IS NULL
+                 AND EXISTS (SELECT 1 FROM users WHERE users.id=devices.user_id)
+                 RETURNING user_id, role",
+                (hash, crate::pipeline::iso_now()),
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional();

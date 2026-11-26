@@ -13,7 +13,7 @@ use axum::{
     http::{HeaderMap, StatusCode},
     response::{IntoResponse, Response},
 };
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, Row, TransactionBehavior};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use uuid::Uuid;
@@ -203,7 +203,14 @@ pub async fn revoke_device(
     json_response(result)
 }
 
-pub fn export_devices(db: &Connection, root: &Path) -> Result<(), Failure> {
+pub fn export_devices(db: &mut Connection, root: &Path) -> Result<(), Failure> {
+    let transaction = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    write_devices(&transaction, root)?;
+    transaction.commit()?;
+    Ok(())
+}
+
+fn write_devices(db: &Connection, root: &Path) -> Result<(), Failure> {
     let mut statement = db.prepare(
         "SELECT id,user_id,name,platform,role,token_hash,created_at,revoked_at
         FROM devices ORDER BY created_at ASC",

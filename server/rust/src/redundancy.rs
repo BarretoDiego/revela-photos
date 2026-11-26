@@ -17,7 +17,7 @@ use axum::{
 use chrono::{SecondsFormat, Utc};
 use rusqlite::{Connection, params};
 use serde_json::{Value, json};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, oneshot};
 
 use crate::{
     App, admin,
@@ -134,6 +134,10 @@ impl Worker {
             cycle: Mutex::new(()),
             progress: StdMutex::default(),
         })
+    }
+
+    pub async fn wait_idle(&self) {
+        drop(self.cycle.lock().await);
     }
 
     fn progress(&self) -> std::sync::MutexGuard<'_, Progress> {
@@ -347,7 +351,7 @@ async fn save_result(
     }).await
 }
 
-pub fn start(app: Arc<App>) -> tokio::task::JoinHandle<()> {
+pub fn start(app: Arc<App>, mut stop: oneshot::Receiver<()>) -> tokio::task::JoinHandle<()> {
     let milliseconds = env::var("FOTOTECA_GPHOTOS_POLL_MS")
         .ok()
         .and_then(|value| value.parse::<u64>().ok())
@@ -359,7 +363,11 @@ pub fn start(app: Arc<App>) -> tokio::task::JoinHandle<()> {
             tokio::time::interval_at(tokio::time::Instant::now() + duration, duration);
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
-            interval.tick().await;
+            tokio::select! {
+                biased;
+                _ = &mut stop => return,
+                _ = interval.tick() => {},
+            }
             if let Err(error) = app.redundancy.run(&app, false).await {
                 eprintln!("Revela redundancy cycle error: {error:?}");
             }
