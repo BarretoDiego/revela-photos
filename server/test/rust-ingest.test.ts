@@ -264,3 +264,38 @@ test("Rust preserves legacy album permissions and scoped public shares over HTTP
   assert.equal((await rust.send("DELETE", "/v1/shares/" + downloadable.value.id)).status, 200);
   assert.equal((await rust.send("GET", downloadable.value.apiPath)).status, 404);
 });
+
+test("Rust admin device revocation persists with a private token-hash export", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-devices-"));
+  const legacy = await withLegacyFixture(root);
+  const token = "revela-admin-fixture-token";
+  const user = legacy.db.createUser("friend", "Friend", "friend");
+  const device = legacy.db.createDevice({
+    userId: user.id, name: "Friend device", platform: "web", role: "friend", tokenHash: sha(Buffer.from(token)),
+  });
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await legacy.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const admin = "/v1/admin/devices";
+  const friend = { authorization: "Bearer " + token, "x-forwarded-for": "100.64.5.9" };
+  assert.equal((await rust.send("GET", admin, undefined, friend)).status, 403);
+  assert.deepEqual((await rust.send("GET", admin)).value, (await legacy.app.inject({ url: admin })).json());
+  const created = await rust.send("POST", "/v1/admin/users", { username: "JOSÉ-02", displayName: "  José  " });
+  assert.equal(created.status, 201);
+  assert.equal(created.value.username, "jos-02");
+  assert.equal(created.value.displayName, "José");
+  assert.deepEqual((await rust.send("GET", "/v1/admin/users")).value, (await legacy.app.inject({ url: "/v1/admin/users" })).json());
+  const revoke = admin + "/" + device.id;
+  assert.equal((await rust.send("DELETE", revoke)).status, 200);
+  assert.equal((await rust.send("DELETE", revoke)).status, 404);
+  assert.equal((await rust.send("GET", "/v1/assets", undefined, friend)).status, 401);
+  const exported = path.join(root, "devices.json");
+  const payload = await fs.readFile(exported, "utf8");
+  assert.equal((await fs.stat(exported)).mode & 0o777, 0o600);
+  assert.ok(!payload.includes(token));
+  assert.equal(JSON.parse(payload).devices[0].tokenHash, device.token_hash);
+  assert.ok(JSON.parse(payload).devices[0].revokedAt);
+});

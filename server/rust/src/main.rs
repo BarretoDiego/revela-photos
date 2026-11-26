@@ -1,3 +1,4 @@
+mod admin;
 mod albums;
 mod assets;
 mod ingest;
@@ -46,6 +47,15 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route(
+            "/v1/admin/users",
+            get(admin::list_users).post(admin::create_user),
+        )
+        .route("/v1/admin/devices", get(admin::list_devices))
+        .route(
+            "/v1/admin/devices/{deviceId}",
+            axum::routing::delete(admin::revoke_device),
+        )
         .route("/v1/shares", get(shares::list).post(shares::create))
         .route("/v1/shares/{id}", axum::routing::delete(shares::revoke))
         .route("/v1/public/shares/{token}", get(shares::detail))
