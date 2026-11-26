@@ -27,6 +27,14 @@
     },
     "plugins": [
       [
+        "expo-build-properties",
+        {
+          "android": {
+            "extraProguardRules": "# Expo discovers its generated module list by reflection.\n-keep class expo.modules.ExpoModulesPackageList { public <init>(); }\n# Room instantiates WorkManager's generated database by reflection.\n-keep class androidx.work.impl.WorkDatabase_Impl { public <init>(); }"
+          }
+        }
+      ],
+      [
         "expo-camera",
         {
           "cameraPermission": "Permite ler o QR Code do Pareamento v2 com o seu servidor Fototeca."
