@@ -44,6 +44,20 @@ jobs:
       - name: Run server unit & E2E tests (Pairing v2 vector, media pipeline, redundancy)
         run: npm test
 
+      - name: Smoke-test the packaged Rust server
+        run: |
+          docker build -t revela-ci --file server/Dockerfile .
+          revela_container="$(docker run --rm --detach --publish 127.0.0.1::4880 --tmpfs /data revela-ci)"
+          trap 'docker stop "$revela_container" >/dev/null' EXIT
+          revela_base="http://$(docker port "$revela_container" 4880/tcp)"
+          curl --fail --silent --show-error --retry 20 --retry-connrefused --retry-delay 1 "$revela_base/healthz" |
+            jq -e '.ok and .app == "fototeca"'
+          curl --fail --silent --show-error "$revela_base/" | grep '<title>Fototeca</title>'
+          revela_token="$(docker exec "$revela_container" revela-photos owner-token "CI smoke browser")"
+          curl --fail --silent --show-error --header "Authorization: Bearer $revela_token" \
+            --header "X-Forwarded-For: 100.64.0.1" "$revela_base/v1/pair" |
+            jq -e '.role == "owner" and (.viaLoopbackAdmin | not)'
+
       - name: Export Expo bundles (iOS and Android)
         working-directory: mobile
         run: npx expo install --check && npx expo export --platform all
