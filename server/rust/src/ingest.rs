@@ -251,14 +251,22 @@ pub async fn init(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<std::net::SocketAddr>,
     headers: HeaderMap,
-    Json(input): Json<Value>,
+    input: Option<Json<Value>>,
 ) -> Response {
+    let input = input.map_or(Value::Null, |Json(input)| input);
     match tokio::spawn(async move { initialize(&app, peer, &headers, input).await }).await {
         Ok(Ok(result)) => result,
         Ok(Err(err)) => err.response(),
         Err(_) => Failure::Internal.response(),
     }
 }
+fn safe_integer(value: &Value) -> Option<i64> {
+    value
+        .as_f64()
+        .filter(|number| number.fract() == 0.0 && number.abs() <= MAX_JS_INTEGER as f64)
+        .map(|number| number as i64)
+}
+
 async fn initialize(
     app: &App,
     peer: std::net::SocketAddr,
@@ -276,15 +284,11 @@ async fn initialize(
         .filter(|name| !name.trim().is_empty())
         .ok_or_else(invalid)?
         .to_owned();
-    let total = input["totalBytes"]
-        .as_i64()
-        .filter(|value| *value > 0 && *value <= MAX_JS_INTEGER)
+    let total = safe_integer(&input["totalBytes"])
+        .filter(|value| *value > 0)
         .ok_or_else(invalid)?;
     let chunk = match input.get("chunkSize") {
-        Some(value) => value
-            .as_i64()
-            .filter(|n| n.abs_diff(0) <= MAX_JS_INTEGER as u64)
-            .ok_or_else(invalid)?,
+        Some(value) => safe_integer(value).ok_or_else(invalid)?,
         None => DEFAULT_CHUNK,
     }
     .clamp(64 * 1024, MAX_CHUNK);

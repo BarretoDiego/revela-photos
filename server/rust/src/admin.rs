@@ -75,8 +75,9 @@ pub async fn create_user(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result = async {
         require_owner(&app, peer, &headers).await?;
         let username = body["username"].as_str().unwrap_or_default();

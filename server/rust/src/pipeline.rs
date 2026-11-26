@@ -276,10 +276,20 @@ fn render_image(root: &Path, id: &str, source: &Path) -> Option<Derivatives> {
     if let Some(orientation) = orientation {
         image.apply_orientation(orientation)
     }
+    save_image(root, id, &image, width, height)
+}
+
+fn save_image(
+    root: &Path,
+    id: &str,
+    image: &DynamicImage,
+    width: u32,
+    height: u32,
+) -> Option<Derivatives> {
     let thumb = format!("cache/thumbs/{id}.webp");
     let preview = format!("cache/previews/{id}.webp");
     for (relative, max, quality) in [(&thumb, 320, 78.0), (&preview, 1600, 84.0)] {
-        let pixels = thumbnail(&image, max);
+        let pixels = thumbnail(image, max);
         let out = webp::Encoder::from_rgba(pixels.as_raw(), pixels.width(), pixels.height())
             .encode_simple(false, quality)
             .ok()?;
@@ -291,7 +301,7 @@ fn render_image(root: &Path, id: &str, source: &Path) -> Option<Derivatives> {
         }
         fs::write(file, &*out).ok()?;
     }
-    let micro = thumbnail(&image, 64);
+    let micro = thumbnail(image, 64);
     let hash = thumbhash::rgba_to_thumb_hash(
         micro.width() as usize,
         micro.height() as usize,
@@ -305,6 +315,39 @@ fn render_image(root: &Path, id: &str, source: &Path) -> Option<Derivatives> {
         preview: Some(preview),
         ..Derivatives::default()
     })
+}
+
+static SVG_OPTIONS: LazyLock<resvg::usvg::Options<'static>> = LazyLock::new(|| {
+    let mut options = resvg::usvg::Options::default();
+    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
+    options.fontdb_mut().load_system_fonts();
+    options
+});
+
+fn render_svg(root: &Path, id: &str, source: &Path) -> Option<Derivatives> {
+    let svg = fs::read_to_string(source).ok()?;
+    let graphic = resvg::usvg::Tree::from_str(&svg, &SVG_OPTIONS).ok()?;
+    let size = graphic.size();
+    let scale = (1600.0_f32 / size.width().max(size.height())).min(1.0);
+    let width = (size.width() * scale).round().max(1.0) as u32;
+    let height = (size.height() * scale).round().max(1.0) as u32;
+    let mut pixels = resvg::tiny_skia::Pixmap::new(width, height)?;
+    resvg::render(
+        &graphic,
+        resvg::tiny_skia::Transform::from_scale(scale, scale),
+        &mut pixels.as_mut(),
+    );
+    let pixels = pixels
+        .pixels()
+        .iter()
+        .flat_map(|pixel| {
+            let pixel = pixel.demultiply();
+            [pixel.red(), pixel.green(), pixel.blue(), pixel.alpha()]
+        })
+        .collect::<Vec<_>>();
+    let image = DynamicImage::ImageRgba8(image::RgbaImage::from_raw(width, height, pixels)?);
+    let original = size.to_int_size();
+    save_image(root, id, &image, original.width(), original.height())
 }
 
 async fn image_derivatives(root: &Path, id: &str, source: &Path) -> Derivatives {
@@ -335,6 +378,14 @@ pub async fn process(root: &Path, id: &str, file: &Path, video: bool) -> Derivat
         ext,
         "dng" | "cr2" | "cr3" | "nef" | "arw" | "raf" | "orf" | "rw2"
     );
+    if ext == "svg" {
+        let (root, id, source) = (root.to_owned(), id.to_owned(), file.to_owned());
+        return tokio::task::spawn_blocking(move || render_svg(&root, &id, &source))
+            .await
+            .ok()
+            .flatten()
+            .unwrap_or_default();
+    }
     if !raw && !matches!(ext, "heic" | "heif" | "avif") {
         return decoded;
     }

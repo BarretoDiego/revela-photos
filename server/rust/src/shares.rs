@@ -24,8 +24,9 @@ pub async fn create(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let actor=ingest::actor(&app,peer,&headers).await?;
         let album=body["albumId"].as_str().filter(|v|!v.is_empty()).map(str::to_owned);

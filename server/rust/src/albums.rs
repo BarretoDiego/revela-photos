@@ -177,8 +177,9 @@ pub async fn create(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async {
         let actor=ingest::actor(&app,peer,&headers).await?;
         let title=body["title"].as_str().map(str::trim).filter(|value|!value.is_empty())
@@ -222,8 +223,9 @@ pub async fn add_assets(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     RequestPath(id): RequestPath<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let actor=ingest::actor(&app,peer,&headers).await?;
         db_action(&app,move|db|{
@@ -251,8 +253,9 @@ pub async fn add_member(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     RequestPath(id): RequestPath<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let actor=ingest::actor(&app,peer,&headers).await?;
         db_action(&app,move|db|{

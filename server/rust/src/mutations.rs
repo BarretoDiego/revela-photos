@@ -31,8 +31,9 @@ pub async fn edit_asset(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     RequestPath(id): RequestPath<String>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let user=ingest::actor(&app,peer,&headers).await?;
         let result=app.database.run(move |db|{
@@ -95,8 +96,9 @@ pub async fn link_live_photo(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let user=ingest::actor(&app,peer,&headers).await?;
         let invalid=||Failure::Public(StatusCode::BAD_REQUEST,"invalid_live_photo");
@@ -146,8 +148,9 @@ pub async fn check_hashes(
     State(app): State<Arc<App>>,
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     headers: HeaderMap,
-    Json(body): Json<Value>,
+    body: Option<Json<Value>>,
 ) -> Response {
+    let body = body.map_or(Value::Null, |Json(body)| body);
     let result=async{
         let user=ingest::actor(&app,peer,&headers).await?;
         let mut unique=HashSet::new();

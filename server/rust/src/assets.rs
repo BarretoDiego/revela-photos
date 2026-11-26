@@ -139,6 +139,28 @@ pub fn authentication(
         .optional()
 }
 
+fn decimal_prefix(input: &str) -> Option<i64> {
+    let input =
+        input.trim_start_matches(|value: char| value.is_whitespace() || value == '\u{feff}');
+    let (negative, digits) = if let Some(digits) = input.strip_prefix('-') {
+        (true, digits)
+    } else {
+        (false, input.strip_prefix('+').unwrap_or(input))
+    };
+    if !digits.as_bytes().first().is_some_and(u8::is_ascii_digit) {
+        return None;
+    }
+    let number = digits
+        .bytes()
+        .take_while(u8::is_ascii_digit)
+        .fold(0_i64, |value, digit| {
+            value
+                .saturating_mul(10)
+                .saturating_add(i64::from(digit - b'0'))
+        });
+    Some(if negative { -number } else { number })
+}
+
 fn list_assets(
     connection: &Connection,
     user: String,
@@ -146,14 +168,11 @@ fn list_assets(
     filters: HashMap<String, String>,
 ) -> rusqlite::Result<Value> {
     let parameter = |key: &str| filters.get(key).map_or("", String::as_str);
-    let limit = parameter("limit")
-        .parse::<i64>()
-        .ok()
+    let limit = decimal_prefix(parameter("limit"))
         .filter(|value| *value != 0)
         .unwrap_or(120)
         .clamp(1, 500);
-    let offset = parameter("offset")
-        .parse::<i64>()
+    let offset = decimal_prefix(parameter("offset"))
         .unwrap_or_default()
         .max(0);
 

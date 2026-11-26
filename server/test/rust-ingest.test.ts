@@ -539,3 +539,52 @@ test("the packaged Rust owner-token command issues legacy-compatible credentials
   assert.equal(exported.devices[0].name, "Owner browser");
   assert.equal(exported.devices[0].tokenHash, sha(Buffer.from(token)));
 });
+
+test("Rust preserves empty JSON request and JavaScript integer handling", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-json-"));
+  const legacy = await withLegacyFixture(root);
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await legacy.close();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  for (const url of ["/v1/albums", "/v1/shares", "/v1/uploads/init", "/v1/sync/check-hashes"]) {
+    const expected = await legacy.app.inject({ method: "POST", url });
+    const actual = await rust.send("POST", url);
+    assert.equal(actual.status, expected.statusCode, url);
+    assert.deepEqual(actual.value, expected.json(), url);
+  }
+  const listing = "/v1/assets?limit=12x&offset=1.5";
+  assert.deepEqual((await rust.send("GET", listing)).value, (await legacy.app.inject({ url: listing })).json());
+  const input = Buffer.from('{"filename":"numbers.png","sha256":"' + "f".repeat(64) + '","totalBytes":42.0,"chunkSize":6.5536e4}');
+  const initialized = await rust.send("POST", "/v1/uploads/init", input, { "content-type": "application/json" });
+  assert.equal(initialized.status, 201);
+  assert.equal(initialized.value.chunkSize, 65_536);
+});
+
+test("Rust preserves uploaded SVG bytes and produces raster derivatives", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-svg-"));
+  const rust = await startRust(root);
+  t.after(async () => {
+    await rust.stop();
+    await fs.rm(root, { force: true, recursive: true });
+  });
+  const original = Buffer.from('<svg xmlns="http://www.w3.org/2000/svg" width="200" height="120"><rect width="200" height="120" fill="#123456"/></svg>');
+  const uploaded = await rust.send("POST", "/v1/assets/upload", original, {
+    "content-type": "image/svg+xml", "x-file-name": "fixture.svg",
+  });
+  assert.equal(uploaded.status, 201);
+  const asset = uploaded.value.asset;
+  assert.equal(asset.width, 200);
+  assert.equal(asset.height, 120);
+  assert.match(asset.thumbhash, /./);
+  const restored = await rust.send("GET", asset.urls.original);
+  assert.deepEqual(restored.bytes, original);
+  assert.match(restored.headers.get("content-disposition") ?? "", /^attachment/);
+  for (const variant of ["thumb", "preview"]) {
+    const bytestream = await rust.send("GET", asset.urls[variant]);
+    assert.equal(bytestream.content, "image/webp");
+    assert.equal((await sharp(bytestream.bytes).metadata()).width, 200);
+  }
+});
