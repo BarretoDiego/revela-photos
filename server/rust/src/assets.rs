@@ -27,8 +27,9 @@ pub struct MediaAsset {
 
 impl Database {
     pub fn open(path: &Path) -> rusqlite::Result<Self> {
-        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+        let conn = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
         conn.busy_timeout(std::time::Duration::from_secs(5))?;
+        conn.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
         conn.query_row("SELECT 1 FROM assets LIMIT 1", [], |row| {
             row.get::<_, i32>(0)
         })
@@ -36,6 +37,23 @@ impl Database {
         Ok(Self {
             connection: Mutex::new(conn),
         })
+    }
+
+    pub async fn run<T, F>(self: &Arc<Self>, f: F) -> rusqlite::Result<T>
+    where
+        T: Send + 'static,
+        F: FnOnce(&mut Connection) -> rusqlite::Result<T> + Send + 'static,
+    {
+        let db = Arc::clone(self);
+        tokio::task::spawn_blocking(move || {
+            let mut connection = db
+                .connection
+                .lock()
+                .map_err(|_| rusqlite::Error::InvalidQuery)?;
+            f(&mut connection)
+        })
+        .await
+        .map_err(|_| rusqlite::Error::InvalidQuery)?
     }
 
     pub async fn asset(
@@ -99,7 +117,7 @@ pub enum AssetAccess<T> {
     Unauthorized,
 }
 
-fn authentication(
+pub fn authentication(
     connection: &Connection,
     token: Option<&str>,
     allow_local: bool,
@@ -115,7 +133,16 @@ fn authentication(
             )
             .optional();
     }
-    Ok(allow_local.then(|| (String::new(), "owner".to_owned())))
+    if !allow_local {
+        return Ok(None);
+    }
+    connection
+        .query_row(
+            "SELECT id, role FROM users WHERE role = 'owner' ORDER BY created_at ASC LIMIT 1",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .optional()
 }
 
 fn list_assets(
@@ -220,7 +247,7 @@ fn list_assets(
     Ok(json!({"total":total,"limit":limit,"offset":offset,"assets":assets}))
 }
 
-fn asset_row(row: &Row<'_>, include_metadata: bool) -> rusqlite::Result<MediaAsset> {
+pub fn asset_row(row: &Row<'_>, include_metadata: bool) -> rusqlite::Result<MediaAsset> {
     let text = |name| row.get::<_, String>(name);
     let optional = |name| row.get::<_, Option<String>>(name);
     let count = |name| row.get::<_, i64>(name);

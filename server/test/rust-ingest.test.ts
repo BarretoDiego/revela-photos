@@ -1,0 +1,204 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
+import { createHash } from "node:crypto";
+import fs from "node:fs/promises";
+import { existsSync } from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import sharp from "sharp";
+
+import { loadConfig } from "../src/config.js";
+import { createFototecaServer } from "../src/http/app.js";
+
+const binary = process.env.REVELA_RUST_BIN ??
+  path.resolve(import.meta.dirname, "../rust/target/release/revela-photos");
+const hasRust = existsSync(binary);
+const sha = (body: Uint8Array) => createHash("sha256").update(body).digest("hex");
+const fixedTime = "2024-04-13T07:23:11.000Z";
+
+function listen(process: ChildProcess): Promise<string> {
+  return new Promise((resolve, reject) => {
+    let stderr = "";
+    const timer = setTimeout(() => reject(new Error("Rust ingest fixture failed to bind")), 10_000);
+    process.once("error", (error) => { clearTimeout(timer); reject(error); });
+    process.once("exit", (code) => {
+      clearTimeout(timer);
+      reject(new Error(`Rust fixture exited (${code}): ${stderr}`));
+    });
+    process.stderr?.on("data", (chunk) => {
+      stderr += String(chunk);
+      const bound = stderr.match(/listening on (127\.0\.0\.1:\d+)/);
+      if (bound) {
+        clearTimeout(timer);
+        resolve(`http://${bound[1]}`);
+      }
+    });
+  });
+}
+
+async function startRust(dataDir: string) {
+  const process = spawn(binary, {
+    env: { ...globalThis.process.env, FOTOTECA_DATA_DIR: dataDir, FOTOTECA_HOST: "127.0.0.1", FOTOTECA_PORT: "0" },
+    stdio: ["ignore", "ignore", "pipe"],
+  });
+  const origin = await listen(process);
+  return {
+    send: async <T = any>(method: string, url: string, body?: Uint8Array | object, headers?: Record<string, string>) => {
+      const initHeaders = new Headers(headers);
+      const payload = body instanceof Uint8Array ? Buffer.from(body) : body === undefined ? undefined : JSON.stringify(body);
+      if (body && !(body instanceof Uint8Array)) initHeaders.set("content-type", "application/json");
+      const response = await fetch(origin + url, { method, body: payload, headers: initHeaders });
+      const bytes = Buffer.from(await response.arrayBuffer());
+      const content = response.headers.get("content-type");
+      return { status: response.status, content, bytes, value: (content?.startsWith("application/json") ? JSON.parse(bytes.toString()) : undefined) as T };
+    },
+    stop: async () => {
+      if (process.exitCode !== null) return;
+      const closed = new Promise((resolve) => process.once("exit", resolve));
+      process.kill("SIGTERM");
+      await closed;
+    },
+  };
+}
+
+async function withLegacyFixture(dataDir: string) {
+  return createFototecaServer(loadConfig({ dataDir, demoMode: false }), { startWorker: false });
+}
+
+test("Rust upload preserves original bytes, EXIF fallback, derivatives, and SHA-256 repair", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-upload-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const legacy = await withLegacyFixture(path.join(root, "legacy"));
+  t.after(() => legacy.close());
+  const fixture = await withLegacyFixture(path.join(root, "candidate"));
+  await fixture.close();
+  const rust = await startRust(path.join(root, "candidate"));
+  t.after(() => rust.stop());
+  const original = await sharp({ create: { width: 740, height: 480, channels: 3, background: "#55a3b6" } }).png().toBuffer();
+  const headers = {
+    "content-type": "application/octet-stream",
+    "x-file-name": encodeURIComponent("Meta + Teste.png"),
+    "x-file-sha256": sha(original),
+    "x-taken-at": fixedTime,
+    "x-place-name": encodeURIComponent("São Paulo"),
+  };
+  const before = await legacy.app.inject({ method: "POST", url: "/v1/assets/upload", headers, payload: original });
+  const after = await rust.send("POST", "/v1/assets/upload", original, headers);
+  assert.equal(before.statusCode, 201);
+  assert.equal(after.status, before.statusCode);
+  const expected = before.json().asset;
+  const actual = after.value.asset;
+  for (const field of ["sha256", "filename", "mimeType", "sizeBytes", "takenAt", "width", "height", "originalRelPath", "location", "syncState"]) {
+    assert.deepEqual(actual[field], expected[field], field);
+  }
+  assert.ok(actual.thumbhash);
+  assert.deepEqual((await rust.send("GET", actual.urls.original)).bytes, original);
+  for (const [variant, width] of [["thumb", 320], ["preview", 740]] as const) {
+    const derived = await rust.send("GET", actual.urls[variant]);
+    assert.equal(derived.content, "image/webp");
+    assert.equal((await sharp(derived.bytes).metadata()).width, width);
+  }
+  const duplicate = await rust.send("POST", "/v1/assets/upload", original, headers);
+  assert.equal(duplicate.status, 200);
+  assert.equal(duplicate.value.asset.id, actual.id);
+  await fs.writeFile(path.join(root, "candidate", actual.originalRelPath), Buffer.alloc(original.length, 0x42));
+  const verified = () => rust.send("POST", "/v1/sync/verify-free-space", { items: [{ sha256: sha(original), sizeBytes: original.length }] });
+  assert.equal((await verified()).value.unsafe[0].reason, "integrity_check_failed");
+  assert.equal((await rust.send("POST", "/v1/assets/upload", original, headers)).value.asset.id, actual.id);
+  assert.equal((await verified()).value.safeToDelete[0].assetId, actual.id);
+  const edited = await rust.send("PATCH", `/v1/assets/${actual.id}`, { favorite: true, placeName: null });
+  assert.equal(edited.value.asset.favorite, true);
+  assert.equal(edited.value.asset.location, null);
+  assert.equal((await rust.send("DELETE", `/v1/assets/${actual.id}`)).status, 200);
+  assert.equal((await rust.send("GET", actual.urls.original)).status, 404);
+  const restored = await rust.send("POST", "/v1/assets/upload", original, headers);
+  assert.equal(restored.value.asset.id, actual.id);
+  assert.deepEqual((await rust.send("GET", actual.urls.original)).bytes, original);
+});
+
+test("Rust resumes legacy SQLite uploads after restart and completes once under concurrency", { skip: !hasRust }, async (t) => {
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-resume-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const original = await sharp({ create: { width: 820, height: 660, channels: 3, background: "#c65e71" } }).jpeg().toBuffer();
+  const input = { filename: "resume.jpg", totalBytes: original.length, sha256: sha(original), takenAt: fixedTime };
+  const half = Math.floor(original.length / 2);
+  const legacy = await withLegacyFixture(root);
+  const first = await legacy.app.inject({ method: "POST", url: "/v1/uploads/init", payload: input });
+  assert.equal(first.statusCode, 201);
+  const id = first.json().uploadId;
+  const url = `/v1/uploads/${id}`;
+  const bytesHeaders = { "content-type": "application/octet-stream", "x-upload-offset": "0" };
+  const firstPart = await legacy.app.inject({ method: "PATCH", url, headers: bytesHeaders, payload: original.subarray(0, half) });
+  assert.equal(firstPart.statusCode, 200);
+  await legacy.close();
+
+  let rust = await startRust(root);
+  t.after(() => rust.stop());
+  const resume = await rust.send("POST", "/v1/uploads/init", input);
+  assert.equal(resume.value.uploadId, id);
+  assert.equal(resume.value.receivedBytes, half);
+  const wrong = await rust.send("PATCH", url, original.subarray(half), bytesHeaders);
+  assert.equal(wrong.status, 409);
+  assert.equal(wrong.value.expectedOffset, half);
+  const incomplete = await rust.send("POST", url + "/complete");
+  assert.deepEqual(incomplete.value, { error: "incomplete_upload", receivedBytes: half });
+  const segment = await rust.send("PATCH", url, original.subarray(half), { ...bytesHeaders, "x-upload-offset": String(half) });
+  assert.equal(segment.value.complete, true);
+  await rust.stop();
+  rust = await startRust(root);
+  const finished = await Promise.all([rust.send("POST", url + "/complete"), rust.send("POST", url + "/complete")]);
+  assert.deepEqual(finished.map((r) => r.status).sort(), [200, 201]);
+  const item = finished[0].value.asset;
+  assert.equal(finished[1].value.asset.id, item.id);
+  assert.equal(item.sha256, sha(original));
+  assert.deepEqual((await rust.send("GET", item.urls.original)).bytes, original);
+  const batch = await rust.send("POST", "/v1/sync/check-hashes", { hashes: [sha(original), "f".repeat(64)] });
+  assert.equal(batch.value.existing[sha(original)].assetId, item.id);
+  assert.deepEqual(batch.value.missing, ["f".repeat(64)]);
+  const bogus = await rust.send("POST", "/v1/uploads/init", { ...input, sha256: "a".repeat(64) });
+  const bogusUrl = `/v1/uploads/${bogus.value.uploadId}`;
+  assert.equal((await rust.send("PATCH", bogusUrl, original, bytesHeaders)).status, 200);
+  const rejected = await rust.send("POST", bogusUrl + "/complete");
+  assert.equal(rejected.status, 400);
+  assert.equal(rejected.value.error, "sha256_mismatch");
+  assert.equal((await rust.send("POST", bogusUrl + "/complete")).status, 404);
+});
+
+test("Rust generates real video MP4/HLS and links Live Photo motion", { skip: !hasRust }, async (t) => {
+  try { execFileSync("ffmpeg", ["-version"], { stdio: "ignore" }); }
+  catch { return t.skip("FFmpeg unavailable"); }
+  const root = await fs.mkdtemp(path.join(os.tmpdir(), "revela-rust-motion-"));
+  t.after(() => fs.rm(root, { force: true, recursive: true }));
+  const fixture = await withLegacyFixture(root);
+  await fixture.close();
+  const rust = await startRust(root);
+  t.after(() => rust.stop());
+  const source = path.join(root, "fixture.mp4");
+  execFileSync("ffmpeg", [
+    "-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i", "color=blue:s=144x96:r=10",
+    "-t", "1", "-c:v", "libx264", "-pix_fmt", "yuv420p", source,
+  ]);
+  const original = await fs.readFile(source);
+  const video = await rust.send("POST", "/v1/assets/upload", original, {
+    "content-type": "video/mp4", "x-file-name": "fixture.mp4",
+  });
+  assert.equal(video.status, 201);
+  const asset = video.value.asset;
+  assert.equal(asset.durationSec, 1);
+  assert.ok(asset.urls.hls);
+  assert.ok(asset.urls.stream);
+  assert.ok(asset.thumbhash);
+  const index = await rust.send("GET", asset.urls.hls);
+  assert.match(index.bytes.toString(), /low\.m3u8/);
+  assert.match(index.bytes.toString(), /high\.m3u8/);
+  const still = await sharp({ create: { width: 144, height: 96, channels: 3, background: "#c89abd" } }).jpeg().toBuffer();
+  const image = await rust.send("POST", "/v1/assets/upload", still, { "content-type": "image/jpeg", "x-file-name": "still.jpg" });
+  const link = await rust.send("POST", "/v1/sync/live-photos", { imageSha256: sha(still), videoSha256: sha(original) });
+  assert.equal(link.status, 200);
+  const live = await rust.send("GET", `/v1/assets/${image.value.asset.id}`);
+  assert.equal(live.value.asset.mediaType, "live_photo");
+  const part = await rust.send("GET", live.value.asset.urls.stream, undefined, { range: "bytes=0-15" });
+  assert.equal(part.status, 206);
+  assert.equal(part.bytes.length, 16);
+});

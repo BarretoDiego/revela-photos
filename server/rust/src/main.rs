@@ -1,5 +1,9 @@
 mod assets;
+mod ingest;
 mod media;
+mod mutations;
+mod pipeline;
+mod storage;
 
 use std::{
     collections::HashMap,
@@ -13,10 +17,10 @@ use std::{
 use assets::{AssetAccess, Database, MediaAsset};
 use axum::{
     Json, Router,
-    extract::{ConnectInfo, Path as RequestPath, RawQuery, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Path as RequestPath, RawQuery, State},
     http::{HeaderMap, HeaderValue, StatusCode, Uri, header, uri::Authority},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, patch, post},
 };
 use serde_json::json;
 use tokio::{fs, net::TcpListener, signal};
@@ -25,6 +29,7 @@ struct App {
     root: PathBuf,
     database: Arc<Database>,
     started: Instant,
+    uploads: ingest::Uploads,
 }
 
 #[derive(Clone, Copy)]
@@ -38,13 +43,26 @@ enum Derivative {
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .route("/healthz", get(health))
+        .route("/v1/assets/upload", post(ingest::upload))
+        .route("/v1/uploads/init", post(ingest::init))
+        .route("/v1/uploads/{id}", patch(ingest::patch))
+        .route("/v1/uploads/{id}/complete", post(ingest::complete))
         .route("/v1/assets", get(asset_list))
-        .route("/v1/assets/{id}", get(asset_metadata))
+        .route(
+            "/v1/assets/{id}",
+            get(asset_metadata)
+                .patch(mutations::edit_asset)
+                .delete(mutations::trash_asset),
+        )
+        .route("/v1/sync/check-hashes", post(mutations::check_hashes))
+        .route("/v1/sync/verify-free-space", post(mutations::free_space))
+        .route("/v1/sync/live-photos", post(mutations::link_live_photo))
         .route("/v1/assets/{id}/original", get(original))
         .route("/v1/assets/{id}/thumb", get(thumb))
         .route("/v1/assets/{id}/preview", get(preview))
         .route("/v1/assets/{id}/stream", get(playback))
         .route("/v1/assets/{id}/hls/{segment}", get(hls))
+        .layer(DefaultBodyLimit::max(256 * 1024 * 1024))
         .with_state(app)
 }
 
@@ -328,7 +346,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         root,
         database: Arc::new(database),
         started: Instant::now(),
+        uploads: ingest::Uploads::new(),
     });
+    ingest::clear_expired(&app).await?;
     let listener = TcpListener::bind((host.as_str(), port)).await?;
     eprintln!(
         "Revela Photos Rust candidate listening on {}",
