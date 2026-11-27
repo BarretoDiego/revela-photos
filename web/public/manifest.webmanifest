@@ -1,6 +1,6 @@
 {
-  "name": "Fototeca",
-  "short_name": "Fototeca",
+  "name": "Revela Photos",
+  "short_name": "Revela Photos",
   "description": "Biblioteca privada de fotos e vídeos no seu Homelab com streaming leve e redundância Google Photos.",
   "start_url": "/",
   "display": "standalone",
@@ -8,10 +8,22 @@
   "theme_color": "#0e1014",
   "icons": [
     {
-      "src": "/icon.svg",
-      "sizes": "any",
-      "type": "image/svg+xml",
-      "purpose": "any maskable"
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/icon-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
     }
   ]
 }

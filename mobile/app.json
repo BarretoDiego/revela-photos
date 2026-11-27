@@ -1,6 +1,7 @@
 {
   "expo": {
     "name": "Fototeca",
+    "icon": "./assets/icon.png",
     "slug": "fototeca",
     "scheme": "fototeca",
     "version": "0.1.0",
@@ -17,6 +18,10 @@
     },
     "android": {
       "package": "dev.barreto.fototeca",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/adaptive-icon.png",
+        "backgroundColor": "#04262F"
+      },
       "permissions": [
         "CAMERA",
         "READ_MEDIA_IMAGES",

@@ -1,5 +1,5 @@
-const CACHE_NAME = "fototeca-shell-v2";
-const SHELL_ASSETS = ["/manifest.webmanifest", "/icon.svg"];
+const CACHE_NAME = "fototeca-shell-v3";
+const SHELL_ASSETS = ["/manifest.webmanifest", "/icon-192.png", "/apple-touch-icon.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil((async () => {
